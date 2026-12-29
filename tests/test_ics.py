@@ -58,6 +58,31 @@ class IcsTests(unittest.TestCase):
         self.assertEqual(allday["iso_date"], "2026-10-27")
         self.assertGreaterEqual(len(by_title["每周站会"]), 2)  # RRULE 展开
 
+    def test_floating_events_use_local_dates_and_query_window(self):
+        raw = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+BEGIN:VEVENT
+UID:evening
+SUMMARY:晚间阅读
+DTSTART:20261025T213000
+RRULE:FREQ=DAILY;COUNT=3
+END:VEVENT
+BEGIN:VEVENT
+UID:tokyo
+SUMMARY:东京会议
+DTSTART;TZID=Asia/Tokyo:20261026T213000
+END:VEVENT
+END:VCALENDAR
+"""
+        # 上海 26 日零点至 27 日零点，查询参数与 refresh 一样使用 UTC。
+        start = datetime(2026, 10, 25, 16, tzinfo=ics.dt_timezone.utc)
+        events = ics._parse_events(raw, start, start + timedelta(days=1), TZ)
+        self.assertCountEqual(
+            [(e["title"], e["iso_date"], e["time"]) for e in events],
+            [("晚间阅读", "2026-10-26", "21:30"), ("东京会议", "2026-10-26", "20:30")],
+        )
+
     def test_occurrences(self):
         today = date(2026, 10, 26)
         self.assertEqual(ics._occurrences("", "2026-12-25", "none", today), [date(2026, 12, 25)])

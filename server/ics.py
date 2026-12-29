@@ -85,7 +85,8 @@ def _parse_events(raw: str, start: datetime, end: datetime, tz: ZoneInfo) -> lis
 
     calendar = Calendar.from_ical(raw)
     events: list[dict] = []
-    for comp in of(calendar).between(start, end):
+    # 展开浮动时间的重复日程时，查询边界也要使用台历所在时区的钟点。
+    for comp in of(calendar).between(start.astimezone(tz), end.astimezone(tz)):
         dtstart = comp.get("DTSTART")
         dt = getattr(dtstart, "dt", None) if dtstart is not None else None
         if dt is None:
@@ -94,9 +95,8 @@ def _parse_events(raw: str, start: datetime, end: datetime, tz: ZoneInfo) -> lis
         if not title:
             continue
         if isinstance(dt, datetime):
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=dt_timezone.utc)
-            local = dt.astimezone(tz)
+            # RFC 5545 §3.3.5：不带 Z 和 TZID 的浮动时间保留原日期与钟点。
+            local = dt if dt.tzinfo is None else dt.astimezone(tz)
             events.append({"iso_date": local.date().isoformat(), "time": local.strftime("%H:%M"), "all_day": False, "title": title, "source": "ics"})
         else:
             events.append({"iso_date": dt.isoformat(), "time": None, "all_day": True, "title": title, "source": "ics"})

@@ -195,6 +195,7 @@ vi .env && docker compose -f docker-compose.acr.yml up -d
 
 | 问题 | 解决方法 |
 |------|----------|
+| ICS 日程时间或日期与预期不同 | 先检查台历城市的时区，再核对订阅源的 `DTSTART`。带 `Z` 或 `TZID` 的时间会换算到城市时区，二者都没有时保留原钟点。 |
 | Actions 推镜像报 `denied: requested access` | ACR 用户名/密码错，或仓库未创建；确认用的是「访问凭证」的固定密码而非阿里云登录密码 |
 | SSH 步骤连不上 | 确认 `DEPLOY_HOST`/`DEPLOY_PORT` 正确；服务器安全组放行了 Actions 出口回连的 22 端口（默认对本机 22 全放通即可） |
 | 服务器上 `docker build` 慢/超时 | 两重优化已内置：① 字体只装基础包 `fonts-noto-cjk`（含思源宋体 Regular/Bold，无需 134MB 的 -extra）；② apt 默认走阿里云**内网**镜像 `mirrors.cloud.aliyuncs.com`，不占公网带宽。非阿里云服务器用 `APT_MIRROR=mirrors.aliyun.com` 覆盖。另注意：字体层有 Docker 缓存，只在改动 Dockerfile 的 apt 行后才会重新下载；GitHub Actions 构建在境外 runner，自动走官方源 |

@@ -37,6 +37,7 @@ Open `https://your-host/admin`. You can set:
 - Which of Week / Month / Detail / Almanac are enabled, and their order (Today stays first)
 - Carousel on/off, dwell seconds per enabled page, and how long a touch pauses the carousel
 - City: search by name (Open-Meteo) to fill coordinates and timezone, or type them
+- ICS subscriptions: a floating reminder set for 21:30 stays at 21:30 on the same day. Events with a UTC time (`Z`) or a named timezone (`TZID`) are converted to the selected city's timezone.
 - Footer quote: an online line, built-in offline text, or your own list. Chinese online text comes from Hitokoto. English online text comes from [ZenQuotes](https://zenquotes.io/) (the picture shows only the author). If that line fails or does not fit, the footer uses a built-in public-domain sentence
 - Page previews, import / export, restore defaults, and whether the device has fetched the latest settings
 
@@ -285,7 +286,7 @@ kindle-calendar/
 
 Done: partial refresh, minute clock, five pages, touch and carousel, month browsing, startup clear, air quality, web admin.
 
-Not in this repo: ICS calendar subscriptions, switching among several saved cities, changing the device fetch interval from the admin.
+Not in this repo: switching among several saved cities, changing the device fetch interval from the admin.
 
 Design notes live under `profiles/kindle-calendar/workspace/`.
 

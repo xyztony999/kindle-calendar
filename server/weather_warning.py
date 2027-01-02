@@ -30,6 +30,7 @@ import requests
 log = logging.getLogger(__name__)
 
 CREDENTIAL_FILENAME = "qweather_credentials.json"
+KEYPAIR_FILENAME = "qweather_jwt_keypair.json"
 HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,3}qweatherapi\.com$")
 KEY_MAX = 128
 HOST_MAX = 253
@@ -64,6 +65,7 @@ MSG_KID_INVALID = "凭据 ID 须为 1–64 位可见字符"
 MSG_ISS_INVALID = "开发者 ID 须为 Q 开头的 10 位字符"
 MSG_SUB_INVALID = "项目 ID 须为 1–64 位可见字符"
 MSG_PRIVATE_KEY_INVALID = "私钥须为 Ed25519 PEM 私钥"
+MSG_PRIVATE_KEY_MISSING = "请先生成密钥对或粘贴 Ed25519 私钥"
 
 
 class CredentialError(Exception):
@@ -103,6 +105,83 @@ def _credential_path() -> Path:
     from server.settings import settings_path
 
     return settings_path().with_name(CREDENTIAL_FILENAME)
+
+
+def _keypair_path() -> Path:
+    return _credential_path().with_name(KEYPAIR_FILENAME)
+
+
+def _derive_public_key(private_pem: str) -> str | None:
+    """由 Ed25519 私钥 PEM 推导公钥 PEM（给和风控制台上传用）。"""
+    try:
+        from cryptography.hazmat.primitives import serialization
+
+        key = serialization.load_pem_private_key(private_pem.encode("utf-8"), password=None)
+        public_pem = key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        return public_pem.decode("ascii").strip()
+    except Exception:
+        return None
+
+
+def _load_keypair() -> dict | None:
+    """读取当前 JWT 密钥对文件（不存在/损坏返回 None）。"""
+    try:
+        raw = json.loads(_keypair_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    pem = _valid_pem(raw.get("private_key"))
+    if not pem:
+        return None
+    public_pem = _derive_public_key(pem)
+    if not public_pem:
+        return None
+    return {"private_key": pem, "public_key": public_pem}
+
+
+def _write_keypair(private_pem: str) -> dict:
+    public_pem = _derive_public_key(private_pem)
+    if not public_pem:
+        raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", [_detail("private_key", MSG_PRIVATE_KEY_INVALID)])
+    path = _keypair_path()
+    raw = (json.dumps({"private_key": private_pem, "public_key": public_pem}, ensure_ascii=False) + "\n").encode("utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+    except Exception as exc:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        log.warning("和风 JWT 密钥写入失败: %s", type(exc).__name__)
+        raise CredentialError("QWEATHER_CREDENTIAL_IO_FAILED", "凭据写入失败，未改动", []) from exc
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return {"private_key": private_pem, "public_key": public_pem}
+
+
+def generate_keypair() -> dict:
+    """生成新的 Ed25519 密钥对并落盘（私钥留服务器；返回公钥供复制到和风控制台）。"""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    private_key = Ed25519PrivateKey.generate()
+    private_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("ascii").strip()
+    with _lock:
+        pair = _write_keypair(private_pem)
+    return {"public_key": pair["public_key"]}
 
 
 def _normalize_host(raw: object) -> str | None:
@@ -284,6 +363,7 @@ def _status_of(creds: dict | None, source: str) -> dict:
         "kid": "",
         "iss": "",
         "sub": "",
+        "public_key": "",
     }
     if creds:
         status["auth_type"] = creds.get("auth_type") or AUTH_APIKEY
@@ -295,6 +375,11 @@ def _status_of(creds: dict | None, source: str) -> dict:
             status["sub"] = creds.get("sub") or ""
         else:
             status["has_key"] = bool(creds.get("key"))
+    keypair = _load_keypair()
+    if keypair:
+        status["public_key"] = keypair["public_key"]
+    elif creds and creds.get("auth_type") == AUTH_JWT and creds.get("private_key"):
+        status["public_key"] = _derive_public_key(creds["private_key"]) or ""
     return status
 
 
@@ -329,7 +414,7 @@ def validate_jwt_credentials(
     api_host: object,
     has_saved_private_key: bool,
 ) -> list[dict]:
-    """JWT 纯校验：kid/iss/sub 必填（非机密，回显预填）；私钥留空且已保存时保留旧值。"""
+    """JWT 纯校验：kid/iss/sub 必填（非机密，回显预填）；私钥留空且已有可用私钥（已保存或已生成密钥对）时沿用。"""
     details: list[dict] = []
     if _valid_kid(kid) is None:
         details.append(_detail("kid", MSG_KID_INVALID))
@@ -337,11 +422,10 @@ def validate_jwt_credentials(
         details.append(_detail("iss", MSG_ISS_INVALID))
     if _valid_sub(sub) is None:
         details.append(_detail("sub", MSG_SUB_INVALID))
-    keep_pem = bool(has_saved_private_key) and (
-        private_key is None or (isinstance(private_key, str) and private_key.strip() == "")
-    )
+    blank = private_key is None or (isinstance(private_key, str) and private_key.strip() == "")
+    keep_pem = bool(has_saved_private_key) and blank
     if not keep_pem and _valid_pem(private_key) is None:
-        details.append(_detail("private_key", MSG_PRIVATE_KEY_INVALID))
+        details.append(_detail("private_key", MSG_PRIVATE_KEY_MISSING if blank else MSG_PRIVATE_KEY_INVALID))
     if _normalize_host(api_host) is None:
         details.append(_detail("api_host", MSG_HOST_INVALID))
     return details
@@ -374,14 +458,19 @@ def save_credentials(
         if auth is None:
             raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", [_detail("auth_type", MSG_AUTH_TYPE_INVALID)])
         if auth == AUTH_JWT:
-            has_saved_pem = bool(_saved and _saved.get("auth_type") == AUTH_JWT and _saved.get("private_key"))
-            details = validate_jwt_credentials(kid, iss, sub, private_key, api_host, has_saved_pem)
+            saved_jwt_pem = _saved["private_key"] if (_saved and _saved.get("auth_type") == AUTH_JWT and _saved.get("private_key")) else ""
+            keypair = _load_keypair()
+            fallback_pem = keypair["private_key"] if keypair else saved_jwt_pem
+            details = validate_jwt_credentials(kid, iss, sub, private_key, api_host, bool(fallback_pem))
             if details:
                 raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", details)
-            if private_key is None or (isinstance(private_key, str) and private_key.strip() == ""):
-                new_pem = _saved["private_key"] if _saved else ""
-            else:
-                new_pem = _valid_pem(private_key) or ""
+            blank = private_key is None or (isinstance(private_key, str) and private_key.strip() == "")
+            new_pem = fallback_pem if blank else (_valid_pem(private_key) or "")
+            if not new_pem:
+                raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", [_detail("private_key", MSG_PRIVATE_KEY_MISSING)])
+            # 让「显示的公钥」始终与本次将保存的私钥一致（生成密钥对 → 填 kid/iss/sub → 保存）
+            if not keypair or keypair.get("private_key") != new_pem:
+                _write_keypair(new_pem)
             new_saved = {
                 "auth_type": AUTH_JWT,
                 "kid": _valid_kid(kid) or "",

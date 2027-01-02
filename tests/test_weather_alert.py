@@ -185,7 +185,7 @@ class CredentialStoreTests(unittest.TestCase):
         # 初始未配置
         self.assertEqual(weather_warning.credentials_status(), {
             "credential_source": "none", "auth_type": "", "api_host": "",
-            "has_key": False, "has_private_key": False, "kid": "", "iss": "", "sub": "",
+            "has_key": False, "has_private_key": False, "kid": "", "iss": "", "sub": "", "public_key": "",
         })
         self.assertIsNone(weather_warning.resolve_credentials())
         # 只有其一时按未配置
@@ -199,14 +199,14 @@ class CredentialStoreTests(unittest.TestCase):
         status = weather_warning.credentials_status()
         self.assertEqual(status, {
             "credential_source": "env", "auth_type": "apikey", "api_host": "abcx.yz.qweatherapi.com",
-            "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "",
+            "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "", "public_key": "",
         })
         self.assertEqual(weather_warning.resolve_credentials(), {"auth_type": "apikey", "key": KEY, "api_host": "abcx.yz.qweatherapi.com"})
         # 保存后 saved 覆盖 env
         result = weather_warning.save_credentials("  saved-key-9  ", "HTTPS://" + HOST + ".")
         self.assertEqual(result, {
             "credential_source": "saved", "auth_type": "apikey", "api_host": HOST,
-            "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "",
+            "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "", "public_key": "",
         })
         self.assertEqual(weather_warning.resolve_credentials(), {"auth_type": "apikey", "key": "saved-key-9", "api_host": HOST})
         stored = json.loads(self.creds.read_text(encoding="utf-8"))
@@ -356,8 +356,12 @@ class JwtCredentialTests(unittest.TestCase):
         self.assertEqual(result, {
             "credential_source": "saved", "auth_type": "jwt", "api_host": HOST,
             "has_key": False, "has_private_key": True, "kid": self.KID, "iss": self.ISS, "sub": self.SUB,
+            "public_key": weather_warning._derive_public_key(self.private_pem),
         })
         self.assertNotIn("PRIVATE KEY", json.dumps(result))
+        keypair = json.loads((self.dir / "qweather_jwt_keypair.json").read_text(encoding="utf-8"))
+        self.assertEqual(keypair["private_key"], self.private_pem.strip())
+        self.assertEqual(keypair["public_key"], weather_warning._derive_public_key(self.private_pem))
         stored = json.loads(self.creds.read_text(encoding="utf-8"))
         self.assertEqual(stored["auth_type"], "jwt")
         self.assertEqual(stored["kid"], self.KID)
@@ -459,6 +463,39 @@ class JwtCredentialTests(unittest.TestCase):
         with patch("server.weather_warning.requests.get", side_effect=fake2):
             weather_warning._fetch_lang(api_creds, 39.9, 116.4, "Asia/Shanghai", "zh", 8.0, NOW)
         self.assertEqual(fake2.calls[0][1]["headers"], {"X-QW-Api-Key": KEY})
+
+    def test_generate_keypair_and_blank_private_key_save(self):
+        # 初始无公钥
+        self.assertEqual(weather_warning.credentials_status()["public_key"], "")
+        gen = weather_warning.generate_keypair()
+        pub = gen["public_key"]
+        self.assertIn("BEGIN PUBLIC KEY", pub)
+        keypair = json.loads((self.dir / "qweather_jwt_keypair.json").read_text(encoding="utf-8"))
+        self.assertEqual(keypair["public_key"], pub)
+        self.assertEqual(keypair["private_key"], weather_warning._valid_pem(keypair["private_key"]))
+        # 尚未配置凭据也显示当前公钥
+        status = weather_warning.credentials_status()
+        self.assertEqual(status["credential_source"], "none")
+        self.assertEqual(status["public_key"], pub)
+        # 不粘贴私钥直接保存 JWT → 使用服务器生成的密钥对
+        result = weather_warning.save_credentials(
+            auth_type="jwt", kid=self.KID, iss=self.ISS, sub=self.SUB, private_key="", api_host=HOST
+        )
+        self.assertEqual(result["credential_source"], "saved")
+        self.assertEqual(result["public_key"], pub)
+        self.assertEqual(weather_warning.resolve_credentials()["private_key"], keypair["private_key"])
+        # 重新载入仍显示公钥
+        weather_warning.init(self.creds)
+        self.assertEqual(weather_warning.credentials_status()["public_key"], pub)
+        # 无密钥对、无已保存私钥且留空 → 明确报错
+        weather_warning.init(self.dir / "fresh_credentials.json")
+        (self.dir / "qweather_jwt_keypair.json").unlink()
+        with self.assertRaises(weather_warning.CredentialError) as ctx:
+            weather_warning.save_credentials(
+                auth_type="jwt", kid=self.KID, iss=self.ISS, sub=self.SUB, private_key="", api_host=HOST
+            )
+        self.assertEqual([d["field"] for d in ctx.exception.details], ["private_key"])
+        self.assertEqual(ctx.exception.details[0]["message"], "请先生成密钥对或粘贴 Ed25519 私钥")
 
 
 class ParseAlertsTests(unittest.TestCase):
@@ -1310,7 +1347,7 @@ class AdminApiTests(unittest.TestCase):
         self.assertEqual(res.headers.get("Cache-Control"), "no-store")
         self.assertEqual(res.get_json(), {"ok": True, "data": {
             "credential_source": "none", "auth_type": "", "api_host": "",
-            "has_key": False, "has_private_key": False, "kid": "", "iss": "", "sub": "",
+            "has_key": False, "has_private_key": False, "kid": "", "iss": "", "sub": "", "public_key": "",
         }})
         # 保存后 GET 不回显 KEY（明文/掩码均无）
         with patch("server.weather_warning.requests.get", side_effect=FakeGet(lambda u, k: _response(200, _wpayload([])))):
@@ -1320,7 +1357,7 @@ class AdminApiTests(unittest.TestCase):
         data = body.get_json()["data"]
         self.assertEqual(data, {
             "credential_source": "saved", "auth_type": "apikey", "api_host": "abcxyz.qweatherapi.com",
-            "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "",
+            "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "", "public_key": "",
         })
         self.assertNotIn("super-secret-key", body.get_data(as_text=True))
         self.assertIn("api_host", data)
@@ -1430,6 +1467,32 @@ class AdminApiTests(unittest.TestCase):
         fields = {d["field"] for d in bad.get_json()["error"]["details"]}
         self.assertEqual(fields, {"kid", "iss", "sub", "private_key"})
 
+    def test_keypair_generate_endpoint(self):
+        fresh = self.app.test_client()
+        anon = fresh.post("/admin/api/qweather-credentials/keypair", headers=self._headers())
+        self.assertEqual(anon.status_code, 401)
+        no_csrf = self.client.post("/admin/api/qweather-credentials/keypair")
+        self.assertEqual(no_csrf.status_code, 403)
+        res = self.client.post("/admin/api/qweather-credentials/keypair", headers=self._headers())
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()["data"]
+        self.assertIn("BEGIN PUBLIC KEY", data["public_key"])
+        self.assertNotIn("PRIVATE KEY", res.get_data(as_text=True))
+        got = self._get_creds().get_json()["data"]
+        self.assertEqual(got["public_key"], data["public_key"])
+        self.assertEqual(got["credential_source"], "none")
+        # 生成后无需粘贴私钥即可保存 JWT
+        fake = FakeGet(lambda u, k: _response(200, _wpayload([])))
+        with patch("server.weather_warning.requests.get", side_effect=fake):
+            saved = self._post_creds({
+                "auth_type": "jwt", "kid": "cred-kid-01", "iss": "Q123456789", "sub": "proj-001", "api_host": HOST,
+            })
+        self.assertEqual(saved.status_code, 200, saved.get_data(as_text=True))
+        saved_data = saved.get_json()["data"]
+        self.assertEqual(saved_data["public_key"], data["public_key"])
+        self.assertEqual(saved_data["auth_type"], "jwt")
+        self.assertTrue(saved_data["has_private_key"])
+
     def test_save_succeeds_even_when_refresh_fails(self):
         fake = FakeGet(lambda u, k: (_ for _ in ()).throw(requests.exceptions.ConnectTimeout("slow")))
         with patch("server.weather_warning.requests.get", side_effect=fake):
@@ -1475,7 +1538,7 @@ class AdminApiTests(unittest.TestCase):
             status = self._get_creds().get_json()["data"]
             self.assertEqual(status, {
                 "credential_source": "env", "auth_type": "apikey", "api_host": "env.qweatherapi.com",
-                "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "",
+                "has_key": True, "has_private_key": False, "kid": "", "iss": "", "sub": "", "public_key": "",
             })
             bad = self._post_creds({"key": "", "api_host": "abc.qweatherapi.com"})
         self.assertEqual(bad.status_code, 400)

@@ -330,6 +330,12 @@ fs.mkdirSync(output, {recursive:true});
   let postHandler = async route => route.fulfill({json:{ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com'}}});
   let lastPost = null;
   let sourcesHits = 0;
+  let keypairPosts = 0;
+  const NEW_PUB = '-----BEGIN PUBLIC KEY-----\nNEWPUB\n-----END PUBLIC KEY-----';
+  await page.route('**/admin/api/qweather-credentials/keypair', async route => {
+    keypairPosts += 1;
+    return route.fulfill({json:{ok:true,data:{public_key:NEW_PUB}}});
+  });
   await page.route('**/admin/api/qweather-credentials', async route => {
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({json:credGet});
@@ -481,6 +487,11 @@ fs.mkdirSync(output, {recursive:true});
   assert.equal(await page.locator('#qweather-jwt-fields').isVisible(), true);
   assert.equal(await page.locator('#qweather-apikey-fields').isVisible(), false);
   assert.equal(await page.locator('input[name="qweather-auth"][value="jwt"]').isChecked(), true);
+  // 认证方式标签不换行（radio 曾因 width:100% 撑开导致「API KEY」折行）
+  const authLabelBox = await page.locator('#qweather-auth-types label').first().boundingBox();
+  assert.ok(authLabelBox && authLabelBox.height < 40, 'auth type label wrapped: ' + JSON.stringify(authLabelBox));
+  assert.equal(await page.locator('#qweather-pubkey-empty').isVisible(), true);
+  assert.equal(await page.locator('#qweather-pubkey-copy').isVisible(), false);
   assert.equal(await page.locator('#qweather-kid').inputValue(), 'cred-kid-01');
   assert.equal(await page.locator('#qweather-iss').inputValue(), 'Q123456789');
   assert.equal(await page.locator('#qweather-sub').inputValue(), 'proj-001');
@@ -502,6 +513,27 @@ fs.mkdirSync(output, {recursive:true});
   await page.locator('#toast').filter({hasText:/凭据已保存，天气预警已更新|Credentials saved\. Weather alerts updated\./}).waitFor();
   assert.deepEqual(lastPost.body, {auth_type:'jwt', api_host:'abcxyz.qweatherapi.com', kid:'cred-kid-02', iss:'Q123456789', sub:'proj-001', private_key:'-----BEGIN PRIVATE KEY-----\nTESTKEY\n-----END PRIVATE KEY-----'});
   assert.equal(await page.locator('#qweather-private-key').inputValue(), '');
+  // 8b) JWT 公钥：展示当前公钥 / 生成新密钥对 / 无公钥空态
+  const OLD_PUB = '-----BEGIN PUBLIC KEY-----\nOLDPUB\n-----END PUBLIC KEY-----';
+  credGet = {ok:true,data:{credential_source:'none',auth_type:'',api_host:'',has_key:false,has_private_key:false,kid:'',iss:'',sub:'',public_key:OLD_PUB}};
+  warningSourceState = {id:'warning', ok:false, at:null, error:'', enabled:false};
+  await page.reload();
+  await loadDeviceTab();
+  await page.locator('input[name="qweather-auth"][value="jwt"]').check();
+  assert.equal(await page.locator('#qweather-pubkey').isVisible(), true);
+  assert.match(await page.locator('#qweather-pubkey').innerText(), /OLDPUB/);
+  assert.equal(await page.locator('#qweather-pubkey-copy').isVisible(), true);
+  assert.equal(await page.locator('#qweather-pubkey-empty').isVisible(), false);
+  await page.locator('#qweather-keypair-gen').click();
+  await page.locator('#toast').filter({hasText:/已生成新密钥对|New key pair generated/}).waitFor();
+  assert.equal(keypairPosts, 1);
+  assert.match(await page.locator('#qweather-pubkey').innerText(), /NEWPUB/);
+  credGet = {ok:true,data:{credential_source:'none',auth_type:'',api_host:'',has_key:false,has_private_key:false,kid:'',iss:'',sub:'',public_key:''}};
+  await page.reload();
+  await loadDeviceTab();
+  await page.locator('input[name="qweather-auth"][value="jwt"]').check();
+  assert.equal(await page.locator('#qweather-pubkey-empty').isVisible(), true);
+  assert.equal(await page.locator('#qweather-pubkey-copy').isVisible(), false);
   // 9) 中英切换：英文词条 + 错误映射
   credGet = {ok:true,data:{credential_source:'none',has_key:false,api_host:''}};
   warningSourceState = {id:'warning', ok:false, at:at(0), error:'和风预警接口连接失败', enabled:true};

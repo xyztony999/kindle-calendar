@@ -1,6 +1,6 @@
 # PRD：天气预警接入（weather-alert：和风天气统一源 / 管理端凭据 / 天气预警积木与页眉最高级预警备注）
 
-- 版本：v1.4（2027-01-02 和风认证方式扩展为 API KEY + JWT 双支持：`auth_type` 枚举、JWT 字段/校验/环境变量/Bearer 请求头；历史：v1.3 级别词色名，v1.2 D3 对齐标识符与 Gate 1 修复）
+- 版本：v1.5（2027-01-02 JWT 密钥对管理：管理端可生成新密钥对并显示当前公钥；API KEY + JWT 双支持；历史：v1.4 双认证，v1.3 级别词色名，v1.2 D3 对齐标识符与 Gate 1 修复）
 - 模块：weather-alert（新模块冷启动；D0 需求澄清结论见 §0）
 - 架构锚点：BA/FL v2.2、AA v2.3（新增 S-01-08 天气预警拉取、D-06-08 和风凭据配置、C-01-08 天气预警展示；C-01-01 页眉备注置顶；C-08-03 系统积木 16→17；D-05-04 凭据不入备份；D-05-07 健康扩五源含预警与历史点阵）
 - 数据源一手核实（和风天气开发文档 dev.qweather.com）：
@@ -64,11 +64,12 @@
 ## R1 和风凭据配置（D-06-08）
 
 - R1.1 **有效凭据解析优先级**：管理端保存值（`data/qweather_credentials.json`）> 环境变量 > 未配置。认证方式 `auth_type` 二选一（enum-pool.md §6 `qweather_auth_type`）：`apikey`（KEY + API Host；环境变量 `QWEATHER_KEY` + `QWEATHER_API_HOST`）或 `jwt`（Ed25519 私钥签发 JWT；字段 kid/iss/sub/private_key + API Host；环境变量 `QWEATHER_JWT_KID` / `QWEATHER_JWT_ISS` / `QWEATHER_JWT_SUB` / `QWEATHER_JWT_PRIVATE_KEY` + `QWEATHER_API_HOST`；两者同时齐备时 API KEY 优先）。所选认证方式字段与 API Host 必须同时齐备才算已配置；只有其一（或空串/仅空白/格式无效）按未配置处理，不走半套。来源枚举 `qweather_credential_source`：`saved` / `env` / `none`（enum-pool.md §6）。
-- R1.2 **存储**：独立文件 `data/qweather_credentials.json`（与 settings.json 同目录、data 卷持久化，容器重启不丢；`data/` 已在 .gitignore）。整份原子写（tmp + os.replace）；可选尽力设 0600 权限（Windows 忽略权限位）。内容：`{"auth_type": "apikey", "key": "...", "api_host": "..."}` 或 `{"auth_type": "jwt", "kid": "...", "iss": "...", "sub": "...", "private_key": "<PEM>", "api_host": "..."}`；旧文件无 `auth_type` 按 `apikey` 兼容。不写宿主 .env；不进 settings.json、不进 `settings_version`、不进配置导出、不进全量备份（R7）；恢复默认 / 导入配置不改动凭据文件。
+- R1.2 **存储**：独立文件 `data/qweather_credentials.json`（与 settings.json 同目录、data 卷持久化，容器重启不丢；`data/` 已在 .gitignore）。整份原子写（tmp + os.replace）；可选尽力设 0600 权限（Windows 忽略权限位）。内容：`{"auth_type": "apikey", "key": "...", "api_host": "..."}` 或 `{"auth_type": "jwt", "kid": "...", "iss": "...", "sub": "...", "private_key": "<PEM>", "api_host": "..."}`；旧文件无 `auth_type` 按 `apikey` 兼容。JWT 密钥对另存 `data/qweather_jwt_keypair.json`（`{"private_key": "<PEM>", "public_key": "<PEM>"}`，0600，data 卷，不入 git/备份/导出）：可由管理端「生成新密钥对」生成，保存 JWT 凭据时与私钥保持一致。不写宿主 .env；不进 settings.json、不进 `settings_version`、不进配置导出、不进全量备份（R7）；恢复默认 / 导入配置不改动凭据文件。
 - R1.3 **管理端接口**：
-  - `GET /admin/api/qweather-credentials`（会话守卫）返回 `credential_source`、`auth_type`（`apikey`/`jwt`/空）、`api_host`、`has_key`（bool）、`has_private_key`（bool）、`kid`、`iss`、`sub`（非机密标识，可回显）；**不返回 KEY 与私钥（明文与掩码均不返回）**。
-  - `POST /admin/api/qweather-credentials`（`require_write` 守卫）请求 JSON `{"auth_type": "apikey|jwt", "api_host": "...", ...}`：`auth_type` 缺省/空按 `apikey`（兼容旧调用）；apikey 带 `key`，jwt 带 `kid`/`iss`/`sub`/`private_key`；`key` 或 `private_key` 留空且已有同认证方式保存值表示「保持原值不变」（只改其他字段或重复保存幂等）；`api_host` 必填；切换认证方式时必须提供新方式的凭据（不跨方式沿用）。凭据表单独立保存（不走 settings 分区脏点/全局保存）。
-- R1.4 **校验**（失败 400 `QWEATHER_CREDENTIAL_INVALID`，details 逐字段，文案人话且中英可译）：KEY 去首尾空白后 1–128 字符、仅可见 ASCII（禁换行/空白/控制字符）；JWT：`kid` 1–64 位可见 ASCII、`iss` 为 Q 开头的 10 位字母数字（`^Q[A-Za-z0-9]{9}$`）、`sub` 1–64 位可见 ASCII、`private_key` 必须可解析为 Ed25519 私钥 PEM（`cryptography` 加载校验，PKCS8 PEM），否则报错；`auth_type` 须为 `apikey`/`jwt`；API Host 接受 `https://<host>` 或裸 `<host>`，规范化为裸主机名（去协议、转小写、去末尾点），须匹配 `*.qweatherapi.com`（允许 1–3 级子域标签，如 `h2a9cf3mhs.xy.qweatherapi.com`；禁 IP、端口、路径、查询串、用户名、下划线与 `..`），总长 ≤ 253。校验不通过不落盘、不改内存、不改变现有有效凭据、不触发拉取。
+  - `GET /admin/api/qweather-credentials`（会话守卫）返回 `credential_source`、`auth_type`（`apikey`/`jwt`/空）、`api_host`、`has_key`（bool）、`has_private_key`（bool）、`kid`、`iss`、`sub`、`public_key`（当前 JWT 公钥 PEM，来自密钥对文件或已保存 JWT 私钥派生，供复制到和风控制台；无则空串）；**不返回 KEY 与私钥（明文与掩码均不返回）**。
+  - `POST /admin/api/qweather-credentials/keypair`（`require_write` 守卫，无请求体）生成新的 Ed25519 密钥对：私钥落盘 `data/qweather_jwt_keypair.json`（0600），返回 `{"public_key": "<PEM>"}`；不改变已保存凭据（如需生效仍要保存 JWT 凭据）。
+  - `POST /admin/api/qweather-credentials`（`require_write` 守卫）请求 JSON `{"auth_type": "apikey|jwt", "api_host": "...", ...}`：`auth_type` 缺省/空按 `apikey`（兼容旧调用）；apikey 带 `key`，jwt 带 `kid`/`iss`/`sub`/`private_key`；`key` 留空且已有同认证方式保存值表示「保持原 KEY 不变」；JWT 的 `private_key` 留空时优先使用已生成的密钥对（无密钥对再用已保存私钥），提供私钥时同时写入密钥对文件使显示公钥与保存私钥一致；切换认证方式时必须提供新方式的凭据（不跨方式沿用）；`api_host` 必填；凭据表单独立保存（不走 settings 分区脏点/全局保存）。
+- R1.4 **校验**（失败 400 `QWEATHER_CREDENTIAL_INVALID`，details 逐字段，文案人话且中英可译）：KEY 去首尾空白后 1–128 字符、仅可见 ASCII（禁换行/空白/控制字符）；JWT：`kid` 1–64 位可见 ASCII、`iss` 为 Q 开头的 10 位字母数字（`^Q[A-Za-z0-9]{9}$`）、`sub` 1–64 位可见 ASCII、`private_key` 必须可解析为 Ed25519 私钥 PEM（`cryptography` 加载校验，PKCS8 PEM），留空且无已保存/已生成密钥时报「请先生成密钥对或粘贴 Ed25519 私钥」，格式非法报「私钥须为 Ed25519 PEM 私钥」；`auth_type` 须为 `apikey`/`jwt`；API Host 接受 `https://<host>` 或裸 `<host>`，规范化为裸主机名（去协议、转小写、去末尾点），须匹配 `*.qweatherapi.com`（允许 1–3 级子域标签，如 `h2a9cf3mhs.xy.qweatherapi.com`；禁 IP、端口、路径、查询串、用户名、下划线与 `..`），总长 ≤ 253。校验不通过不落盘、不改内存、不改变现有有效凭据、不触发拉取。
 - R1.5 **保存即生效**：校验通过 → 原子写凭据文件 → 热替换内存凭据 → 立即触发一次预警拉取（不等下个 15 分钟节拍）；保存本身成功返回 200（含新凭据状态与本次拉取结果摘要）；拉取失败不回滚凭据，在健康卡显示错误。**保存响应、错误信息、日志均不得包含 KEY 与私钥原文**；和风请求凭据只放请求头（API KEY：`X-QW-Api-Key`；JWT：`Authorization: Bearer <token>`），不进 URL/查询串。
 - R1.6 **落盘失败** 500 `QWEATHER_CREDENTIAL_IO_FAILED`「凭据写入失败，未改动」，内存与磁盘保持旧值。
 - R1.7 **未配置引导**（`none`）：数据源健康卡预警源行状态「未配置」，行下显示引导——去和风天气控制台注册免费订阅并创建凭据（选 API KEY 或 JWT；在「选择启用的 API」中启用天气预警 API），获取专属 API Host 与凭据后填入表单保存即生效；未配置时不展示错误信息。`env` 来源标注「来自环境变量」并允许管理端保存值覆盖；`saved` 来源标注「已保存」+ 认证方式（API KEY / JWT）。
@@ -305,6 +306,7 @@ PRD 标注模块名 weather-alert，归属明确 → 按 d2 Step 0 跳过 Step 1
 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
+| v1.5 | 2027-01-02 | JWT 密钥对管理：R1.2 新增 `data/qweather_jwt_keypair.json`；R1.3 新增 `POST /admin/api/qweather-credentials/keypair` 与 GET `public_key`；JWT 保存时 `private_key` 可留空（用已生成密钥对）；R1.4 校验文案补「请先生成密钥对或粘贴 Ed25519 私钥」 |
 | v1.4 | 2027-01-02 | 和风认证扩展（用户拍板双支持）：R1 凭据加 `auth_type`（apikey/jwt）+ JWT 字段（kid/iss/sub/Ed25519 私钥 PEM）+ 对应环境变量；R1.4 校验、R1.9 安全、R2.1 请求头（Authorization: Bearer）同步 |
 | v1.3 | 2027-01-02 | 用户拍板级别词写法：标题/页眉用色名（蓝色/黄色/橙色/红色，如「大风橙色预警」），积木徽标保持单字（蓝/黄/橙/红）；R4.4 明确「级别中文」取值 |
 | v1.2 | 2027-01-02 | Gate 1 修复：R5.8 `_normalize_block` 白名单追加项 `"warning"`→`"weather_warning"`；验收 #5 env 前缀 `R_<PAGE>_WARNING_*`→`R_<PAGE>_WEATHER_WARNING_*`（与 R5.7/R8.1/API/interaction 一致） |

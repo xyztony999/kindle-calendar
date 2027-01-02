@@ -1,8 +1,8 @@
 # 管理端天气预警接入交互增量（weather-alert）
 
-v1.3 / 2027-01-02，继承 interaction-admin-content-pack 与 interaction-quote-library-refresh 的侧栏工作台定稿（docs/v2-design.md §12）。视觉零变更：暖纸 tokens、胶囊按钮、分区头语言全部沿用；本轮只在「设备」分区数据源健康卡内新增预警源行、凭据设置区与点阵一行，并让画布编辑器自动出现「天气预警」积木。
+v1.4 / 2027-01-02，继承 interaction-admin-content-pack 与 interaction-quote-library-refresh 的侧栏工作台定稿（docs/v2-design.md §12）。视觉零变更：暖纸 tokens、胶囊按钮、分区头语言全部沿用；本轮只在「设备」分区数据源健康卡内新增预警源行、凭据设置区与点阵一行，并让画布编辑器自动出现「天气预警」积木。
 
-契约依据：api-weather-alert.md v1.3（§4.2 凭据接口 / §4.7 健康 / §4.5 页眉 / §4.6 积木 / §2.1 积木注册）。下文 `T.xxx` 为 `locale.py` `admin_ui` 词条（zh/en 同提交，见 i18n 节）。
+契约依据：api-weather-alert.md v1.4（§4.2 凭据接口 / §4.7 健康 / §4.5 页眉 / §4.6 积木 / §2.1 积木注册）。下文 `T.xxx` 为 `locale.py` `admin_ui` 词条（zh/en 同提交，见 i18n 节）。
 
 ## 1. 设备分区：数据源健康卡（#section=device → #card-sources）
 
@@ -51,9 +51,9 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
   - `#qweather-guide`（`p.muted`，仅 `credential_source === "none"` 显示；`T.warning_cred_guide`）
   - `#qweather-env-hint`（`p.muted`，仅 `credential_source === "env"` 显示；`T.warning_cred_env_hint`）
   - `#qweather-form`
-    - `div.field` 认证方式：`#qweather-auth-types`（`.radios`），`input[name="qweather-auth"]` 两档：`apikey`（`T.warning_cred_auth_apikey`「API KEY」）/ `jwt`（`T.warning_cred_auth_jwt`「JWT」）；默认 `apikey`；切换仅显隐下方字段组
+    - `.qweather-auth` 认证方式：`span.qweather-auth-label`（`T.warning_cred_auth_type`）+ 胶囊分段 `#qweather-auth-types`（`.radios`），`input[name="qweather-auth"]` 两档：`apikey`（`T.warning_cred_auth_apikey`「API KEY」）/ `jwt`（`T.warning_cred_auth_jwt`「JWT」）；默认 `apikey`；`label:has(input:checked)` 高亮当前档，radio 保持原生（`width:auto` 不换行）；切换仅显隐下方字段组
     - `#qweather-apikey-fields`（API KEY 方式显示）：`label.field` KEY：`#qweather-key`（`type="password"`、`maxlength="128"`、`autocomplete="off"`、`data-field="key"`）
-    - `#qweather-jwt-fields`（JWT 方式显示，默认 hidden）：`p#qweather-jwt-hint`（`T.warning_cred_jwt_hint`）；`#qweather-kid`（`maxlength="64"`、`data-field="kid"`、`T.warning_cred_kid`）；`#qweather-iss`（`maxlength="10"`、`data-field="iss"`、`T.warning_cred_iss`）；`#qweather-sub`（`maxlength="64"`、`data-field="sub"`、`T.warning_cred_sub`）；`#qweather-private-key`（`textarea rows=4`、`autocomplete="off"`、`spellcheck="false"`、`data-field="private_key"`、`T.warning_cred_private_key`，placeholder 取 `T.warning_cred_private_key_ph` / `T.warning_cred_private_key_saved_ph`）
+    - `#qweather-jwt-fields`（JWT 方式显示，默认 hidden，发丝线小面板）：`p#qweather-jwt-hint`（`T.warning_cred_jwt_hint`）；`.qweather-pubkey-head`（`T.warning_cred_pubkey_label` + `.qweather-pubkey-actions`：`#qweather-pubkey-copy`（`T.warning_cred_pubkey_copy`，无公钥隐藏）+ `#qweather-keypair-gen`（`T.warning_cred_keypair_gen`））；`.qweather-pubkey-row`：`pre#qweather-pubkey`（等宽只读展示当前公钥，无则隐藏）+ `span#qweather-pubkey-empty`（`T.warning_cred_pubkey_empty`，有公钥隐藏）；`.qweather-jwt-id` 三列网格：`#qweather-kid`（`maxlength="64"`、`data-field="kid"`）、`#qweather-iss`（`maxlength="10"`、`data-field="iss"`）、`#qweather-sub`（`maxlength="64"`、`data-field="sub"`）；`#qweather-private-key`（`textarea rows=3`、`autocomplete="off"`、`spellcheck="false"`、`data-field="private_key"`、`T.warning_cred_private_key`，placeholder 取 `T.warning_cred_private_key_ph` / `T.warning_cred_private_key_saved_ph`；可留空使用服务器已生成/已保存的私钥）
     - `label.field` API Host：`#qweather-host`（`type="text"`、`maxlength="253"`、`autocomplete="off"`、`data-field="api_host"`、placeholder 取 `T.warning_cred_host_ph`「例如 abcxyz.qweatherapi.com」/ "e.g. abcxyz.qweatherapi.com"）
     - `#qweather-cred-error`（`aria-live="polite"`，默认 `hidden`）
     - `#qweather-save`（`button.btn` 描边次按钮，非主按钮；`T.warning_cred_save`）
@@ -69,6 +69,12 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 - 认证方式 radio 按 `data.auth_type` 预选（`saved`/`env` 的认证方式；`none` 默认 `apikey`）；切到 `jwt` 显示 JWT 字段组、隐藏 KEY 字段，切回 `apikey` 反之。
 - KEY 输入框与私钥 textarea **永不由服务端/轮询回填**；placeholder 规则：`credential_source === "saved" && has_key` → `T.warning_cred_key_saved_ph`（「已保存，留空不修改」）；否则 `T.warning_cred_key_ph`（「填写和风 KEY」）；私钥同理（`has_private_key` → `T.warning_cred_private_key_saved_ph` / `T.warning_cred_private_key_ph`）。
 - `kid` / `iss` / `sub` 非机密，`loadCredentials()` 时回填（未配置为空）；API Host 输入框：`loadCredentials()` 时回填 `api_host`（未配置为空）；**30 秒轮询不回写输入框**（避免打断编辑）。
+
+### 2.1.1 JWT 公钥展示与生成（`#qweather-jwt-fields` 内）
+
+- **当前公钥**：`loadCredentials()` 返回的 `public_key` 由 `renderQweatherPubkey()` 渲染——有值：`pre#qweather-pubkey` 显示（等宽、可滚动），`#qweather-pubkey-copy` 显示，空态文案隐藏；无值：显示 `#qweather-pubkey-empty`，复制按钮隐藏。
+- **复制公钥**：点 `#qweather-pubkey-copy` → `navigator.clipboard.writeText`（非安全上下文回退 `textarea + execCommand`）→ toast `T.warning_cred_pubkey_copied`。
+- **生成新密钥对**：点 `#qweather-keypair-gen`（已有公钥时先 `window.confirm(T.warning_cred_keypair_confirm)` 提示旧公钥将失效）→ `POST /admin/api/qweather-credentials/keypair` → 按钮「生成中…」→ 200 后用返回 `public_key` 刷新公钥显示、清空私钥 textarea、toast `T.warning_cred_keypair_done`；失败在 `#qweather-cred-error` 显示错误。生成不自动保存凭据（仍需填 kid/iss/sub 并点保存）。
 
 ### 2.2 加载时机（loadCredentials）
 
@@ -162,9 +168,18 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 | `warning_cred_iss` | 开发者 ID（iss，Q 开头） | Developer ID (iss, Q-prefixed) |
 | `warning_cred_sub` | 项目 ID（sub） | Project ID (sub) |
 | `warning_cred_private_key` | Ed25519 私钥（PEM） | Ed25519 private key (PEM) |
-| `warning_cred_private_key_ph` | 粘贴 Ed25519 私钥 PEM | Paste the Ed25519 private key PEM |
+| `warning_cred_private_key_ph` | 留空即使用服务器已生成的私钥；粘贴已有私钥可覆盖 | Uses the generated key — or paste an existing Ed25519 private key to override |
 | `warning_cred_private_key_saved_ph` | 已保存，留空不修改 | Saved — leave blank to keep |
-| `warning_cred_jwt_hint` | 在和风控制台创建 JWT 凭据时上传 Ed25519 公钥，然后把配对的私钥粘贴到此处。 | When creating a JWT credential in the QWeather console, upload the public key of your Ed25519 key pair and paste the matching private key here. |
+| `warning_cred_jwt_hint` | 在和风控制台创建 JSON Web Token 凭据时上传下方公钥，然后填写凭据 ID / 开发者 ID / 项目 ID。私钥只保存在服务器，无需粘贴。 | Create a JSON Web Token credential in the QWeather console, upload the public key below, then enter its Credential ID / Developer ID / Project ID here. The private key stays on this server — no need to paste it. |
+| `warning_cred_pubkey_label` | 公钥（复制到和风控制台） | Public key (upload to the QWeather console) |
+| `warning_cred_pubkey_empty` | 尚未生成密钥对——点击「生成新密钥对」 | No key pair yet — click Generate new key pair |
+| `warning_cred_pubkey_copy` | 复制公钥 | Copy public key |
+| `warning_cred_pubkey_copied` | 已复制公钥 | Public key copied |
+| `warning_cred_keypair_gen` | 生成新密钥对 | Generate new key pair |
+| `warning_cred_keypair_generating` | 生成中… | Generating… |
+| `warning_cred_keypair_done` | 已生成新密钥对，请把公钥复制到和风控制台 | New key pair generated — copy the public key to the QWeather console |
+| `warning_cred_keypair_fail` | 生成密钥对失败 | Could not generate a key pair |
+| `warning_cred_keypair_confirm` | 生成新密钥对会替换当前密钥对。若已有 JWT 凭据在用旧公钥，需要在和风控制台重新上传新公钥并保存凭据。继续？ | Generating a new key pair replaces the current one. If a JWT credential already uses the old public key, upload the new public key in the QWeather console and save the credentials again. Continue? |
 | `warning_cred_key` | KEY | KEY |
 | `warning_cred_key_ph` | 填写和风 KEY | QWeather API KEY |
 | `warning_cred_key_saved_ph` | 已保存，留空不修改 | Saved — leave blank to keep |
@@ -238,6 +253,7 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
+| v1.4 | 2027-01-02 | JWT 密钥对管理：§2 表单加公钥展示/复制/生成新密钥对（§2.1.1）；认证方式改胶囊分段（修复 radio 换行）；i18n 词条与 API v1.4 同步 |
 | v1.3 | 2027-01-02 | 和风认证双支持：§2 凭据表单加认证方式 radio（API KEY / JWT）与 JWT 字段组（kid/iss/sub/私钥 textarea），保存/错误字段映射、i18n 词条、`_EXACT` 同步；E2E 断言点补 JWT 场景 |
 | v1.2 | 2027-01-02 | 用户拍板级别词：§8.3 标题/页眉级别词改为色名（蓝色/黄色/橙色/红色），积木徽标仍单字（蓝/黄/橙/红）；与 API v1.2 / PRD v1.3 一致 |
 | v1.1 | 2027-01-02 | Gate 1 修复：时效格式统一 `MM-DD HH:MM`（英文 `Until/From MM-DD HH:MM`，与 API §4.6 一致）；§2 API Host placeholder 改为引用 `T.warning_cred_host_ph`（与 §8.1 一致）；§9 E2E stub 补齐 `{ok:true,data:{…}}` 响应外层；契约依据升级 api-weather-alert.md v1.1 |

@@ -401,6 +401,18 @@ def create_admin_blueprint(service) -> Blueprint:
             return blocked
         return _api_ok(weather_warning.credentials_status())
 
+    @bp.post("/admin/api/qweather-credentials/keypair")
+    def qweather_keypair_generate():
+        blocked = require_write()
+        if blocked:
+            return blocked
+        try:
+            result = weather_warning.generate_keypair()
+        except weather_warning.CredentialError as exc:
+            status_code = 500 if exc.code == "QWEATHER_CREDENTIAL_IO_FAILED" else 400
+            return _api_error(exc.code, exc.message, status_code, exc.details)
+        return _api_ok(result)
+
     @bp.post("/admin/api/qweather-credentials")
     def qweather_credentials_save():
         blocked = require_write()

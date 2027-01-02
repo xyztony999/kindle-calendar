@@ -14,7 +14,7 @@ pipeline:
         note: "2027-01-02 D4 完成（Gate 1 修复 1 轮）：interaction-weather-alert.md v1.1（时效统一、placeholder、E2E stub 外层）；契约依据 API v1.1。"
       code:
         status: complete
-        note: "2027-01-02 已实现并自测：和风凭据（API KEY + JWT 双认证：auth_type/Ed25519 签发 Bearer/JWT 字段环境变量）/预警 ACL/载荷/积木/页眉/健康五源/管理端凭据表单（认证方式切换）/README/部署文档；284 单测全过（+JWT 用例），E2E 同步更新；级别词用户拍板色名/徽标单字已同步。"
+        note: "2027-01-02 已实现并自测：和风凭据（API KEY + JWT 双认证：auth_type/Ed25519 签发 Bearer/JWT 字段环境变量）/管理端可生成新密钥对并显示当前公钥（POST /admin/api/qweather-credentials/keypair + data/qweather_jwt_keypair.json + GET public_key，私钥留空可保存）/凭据表单美化与认证方式胶囊分段/README/部署文档；286 单测全过，E2E 更新；级别词色名/徽标单字。"
     gates:
       gate1: { status: WARN, report: 05-reports/gate1-2027-01-02-weather-alert.md }
       gate2: { status: WARN, report: 05-reports/gate2-2027-01-02-weather-alert.md }
@@ -24,11 +24,11 @@ pipeline:
         - 00-architecture/application-arch.md (v2.3)
         - 00-architecture/function-list.md (v2.2)
       prd:
-        - 02-detailed/prd/prd-weather-alert.md (v1.4)
+        - 02-detailed/prd/prd-weather-alert.md (v1.5)
       api:
-        - 02-detailed/api/api-weather-alert.md (v1.3)
+        - 02-detailed/api/api-weather-alert.md (v1.4)
       interaction:
-        - 02-detailed/interaction/interaction-weather-alert.md (v1.3)
+        - 02-detailed/interaction/interaction-weather-alert.md (v1.4)
       conventions:
         - 01-solution/common-spec/enum-pool.md (v1.6, §6 weather-alert)
       reports:

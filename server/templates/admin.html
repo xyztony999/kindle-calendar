@@ -303,21 +303,57 @@
   #personal-error ul { margin: 4px 0 0; padding-left: 18px; }
   #personal-error summary { cursor: pointer; }
   /* 和风天气凭据（数据源健康卡内独立保存，不进 settings 脏点/全局保存） */
-  #qweather-cred { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hair); display: grid; gap: 8px; }
+  #qweather-cred { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hair); display: grid; gap: 10px; }
   .qweather-cred-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .qweather-cred-head h3 { margin: 0; font-size: 14px; }
+  .qweather-cred-head h3 { margin: 0; font-size: 14px; font-family: var(--serif); font-weight: 600; }
   #qweather-source { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
-  #qweather-guide, #qweather-env-hint { margin: 0; font-size: 12.5px; line-height: 1.5; }
-  #qweather-form { display: grid; gap: 2px; }
-  #qweather-form .field { margin-bottom: 6px; font-size: 13px; }
-  #qweather-form input, #qweather-form textarea { width: 100%; box-sizing: border-box; max-width: 100%; }
-  #qweather-form textarea { font-family: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, "Courier New", monospace; font-size: 12px; resize: vertical; }
-  #qweather-auth-types { margin-top: 4px; }
-  #qweather-jwt-hint { margin: 0 0 6px; font-size: 12px; line-height: 1.5; }
-  #qweather-form .btn { justify-self: start; margin-top: 2px; }
-  #qweather-cred-error { color: var(--bad); font-size: 12px; margin: 0 0 6px; }
+  #qweather-guide, #qweather-env-hint { margin: 0; font-size: 12.5px; line-height: 1.55; }
+  #qweather-form { display: grid; gap: 10px; }
+  #qweather-form .field { margin-bottom: 0; font-size: 12.5px; color: var(--mid); }
+  #qweather-form .field > input, #qweather-form .field > textarea { margin-top: 4px; color: var(--ink); }
+  #qweather-form input:not([type="radio"]), #qweather-form textarea { width: 100%; box-sizing: border-box; max-width: 100%; }
+  #qweather-form textarea { font-family: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, "Courier New", monospace; font-size: 12px; line-height: 1.5; resize: vertical; }
+  .qweather-auth { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .qweather-auth-label { font-size: 12.5px; color: var(--mid); }
+  #qweather-auth-types { display: inline-flex; gap: 6px; flex-wrap: wrap; margin: 0; }
+  #qweather-auth-types label {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--card); color: var(--mid); font-size: 13px; line-height: 1.2;
+    white-space: nowrap; cursor: pointer; user-select: none;
+    transition: border-color .15s ease, background .15s ease, color .15s ease;
+  }
+  #qweather-auth-types label:has(input:checked) { border-color: var(--ink); color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--ink) 6%, var(--card)); }
+  #qweather-auth-types input[type="radio"] { width: auto; margin: 0; accent-color: var(--accent); }
+  #qweather-jwt-fields {
+    display: grid; gap: 10px;
+    border: 1px solid var(--hair); border-radius: var(--radius);
+    padding: 12px 12px 10px; background: color-mix(in srgb, var(--card) 68%, transparent);
+  }
+  #qweather-jwt-hint { margin: 0; font-size: 12px; line-height: 1.55; color: var(--mid); }
+  .qweather-pubkey-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .qweather-pubkey-label { font-size: 12.5px; color: var(--mid); }
+  .qweather-pubkey-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .qweather-pubkey-actions .btn { min-height: 30px; padding: 0 11px; font-size: 12.5px; border-color: var(--line); background: var(--card); }
+  .qweather-pubkey-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+  #qweather-pubkey {
+    flex: 1 1 100%; min-width: 0; margin: 0; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: var(--radius);
+    background: var(--card); color: var(--ink);
+    font: 11.5px/1.55 ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, "Courier New", monospace;
+    white-space: pre-wrap; word-break: break-all; max-height: 112px; overflow: auto;
+  }
+  #qweather-pubkey-empty { padding: 6px 0; font-size: 12.5px; color: var(--mid); font-style: italic; }
+  .qweather-jwt-id { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; }
+  #qweather-form > .btn { justify-self: start; }
+  #qweather-cred-error { color: var(--bad); font-size: 12px; margin: 0; }
+  @media (max-width: 640px) {
+    .qweather-jwt-id { grid-template-columns: 1fr; }
+    .qweather-pubkey-actions { width: 100%; }
+    .qweather-pubkey-actions .btn { flex: 1 1 auto; justify-content: center; }
+  }
   @media (max-width: 767px) {
-    #qweather-form .btn { justify-self: stretch; width: 100%; }
+    #qweather-form > .btn { justify-self: stretch; width: 100%; }
   }
   #widget-form { border: 1px solid var(--hair); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 12px; }
   .snap-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; cursor: pointer; }
@@ -977,8 +1013,9 @@
             <p id="qweather-guide" class="muted" hidden>{{ ui.warning_cred_guide }}</p>
             <p id="qweather-env-hint" class="muted" hidden>{{ ui.warning_cred_env_hint }}</p>
             <div id="qweather-form" hidden>
-              <div class="field">{{ ui.warning_cred_auth_type }}
-                <div class="radios" id="qweather-auth-types">
+              <div class="qweather-auth">
+                <span class="qweather-auth-label">{{ ui.warning_cred_auth_type }}</span>
+                <div class="radios" id="qweather-auth-types" role="radiogroup" aria-label="{{ ui.warning_cred_auth_type }}">
                   <label><input type="radio" name="qweather-auth" value="apikey" checked> {{ ui.warning_cred_auth_apikey }}</label>
                   <label><input type="radio" name="qweather-auth" value="jwt"> {{ ui.warning_cred_auth_jwt }}</label>
                 </div>
@@ -989,18 +1026,31 @@
                 </label>
               </div>
               <div id="qweather-jwt-fields" hidden>
-                <p id="qweather-jwt-hint" class="muted">{{ ui.warning_cred_jwt_hint }}</p>
-                <label class="field">{{ ui.warning_cred_kid }}
-                  <input id="qweather-kid" type="text" maxlength="64" autocomplete="off" data-field="kid">
-                </label>
-                <label class="field">{{ ui.warning_cred_iss }}
-                  <input id="qweather-iss" type="text" maxlength="10" autocomplete="off" data-field="iss">
-                </label>
-                <label class="field">{{ ui.warning_cred_sub }}
-                  <input id="qweather-sub" type="text" maxlength="64" autocomplete="off" data-field="sub">
-                </label>
+                <p id="qweather-jwt-hint">{{ ui.warning_cred_jwt_hint }}</p>
+                <div class="qweather-pubkey-head">
+                  <span class="qweather-pubkey-label">{{ ui.warning_cred_pubkey_label }}</span>
+                  <div class="qweather-pubkey-actions">
+                    <button class="btn" id="qweather-pubkey-copy" type="button" hidden>{{ ui.warning_cred_pubkey_copy }}</button>
+                    <button class="btn" id="qweather-keypair-gen" type="button">{{ ui.warning_cred_keypair_gen }}</button>
+                  </div>
+                </div>
+                <div class="qweather-pubkey-row">
+                  <pre id="qweather-pubkey" hidden></pre>
+                  <span id="qweather-pubkey-empty">{{ ui.warning_cred_pubkey_empty }}</span>
+                </div>
+                <div class="qweather-jwt-id">
+                  <label class="field">{{ ui.warning_cred_kid }}
+                    <input id="qweather-kid" type="text" maxlength="64" autocomplete="off" data-field="kid">
+                  </label>
+                  <label class="field">{{ ui.warning_cred_iss }}
+                    <input id="qweather-iss" type="text" maxlength="10" autocomplete="off" data-field="iss">
+                  </label>
+                  <label class="field">{{ ui.warning_cred_sub }}
+                    <input id="qweather-sub" type="text" maxlength="64" autocomplete="off" data-field="sub">
+                  </label>
+                </div>
                 <label class="field">{{ ui.warning_cred_private_key }}
-                  <textarea id="qweather-private-key" rows="4" autocomplete="off" spellcheck="false" data-field="private_key" placeholder="{{ ui.warning_cred_private_key_ph }}"></textarea>
+                  <textarea id="qweather-private-key" rows="3" autocomplete="off" spellcheck="false" data-field="private_key" placeholder="{{ ui.warning_cred_private_key_ph }}"></textarea>
                 </label>
               </div>
               <label class="field">{{ ui.warning_cred_host }}
@@ -2053,6 +2103,26 @@
     err.textContent = "";
   }
 
+  let qweatherPublicKey = "";
+
+  function renderQweatherPubkey(publicKey) {
+    qweatherPublicKey = typeof publicKey === "string" ? publicKey : "";
+    const pre = $("qweather-pubkey");
+    const empty = $("qweather-pubkey-empty");
+    const copy = $("qweather-pubkey-copy");
+    if (qweatherPublicKey) {
+      pre.textContent = qweatherPublicKey;
+      pre.hidden = false;
+      empty.hidden = true;
+      copy.hidden = false;
+    } else {
+      pre.textContent = "";
+      pre.hidden = true;
+      empty.hidden = false;
+      copy.hidden = true;
+    }
+  }
+
   function qweatherAuthType() {
     const checked = document.querySelector('input[name="qweather-auth"]:checked');
     return checked && checked.value === "jwt" ? "jwt" : "apikey";
@@ -2085,6 +2155,7 @@
     $("qweather-edit").textContent = T.warning_cred_edit;
     $("qweather-form").hidden = source !== "none";
     setQweatherAuthType(data.auth_type === "jwt" ? "jwt" : "apikey");
+    renderQweatherPubkey(data.public_key || "");
     $("qweather-key").placeholder = source === "saved" && data.has_key ? T.warning_cred_key_saved_ph : T.warning_cred_key_ph;
     $("qweather-private-key").placeholder = source === "saved" && data.has_private_key ? T.warning_cred_private_key_saved_ph : T.warning_cred_private_key_ph;
     $("qweather-kid").value = data.kid || "";
@@ -2126,6 +2197,52 @@
   });
 
   document.querySelectorAll('input[name="qweather-auth"]').forEach((el) => el.addEventListener("change", applyQweatherAuthFields));
+
+  $("qweather-pubkey-copy").addEventListener("click", async () => {
+    if (!qweatherPublicKey) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(qweatherPublicKey);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = qweatherPublicKey;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      toast(T.warning_cred_pubkey_copied);
+    } catch (err) {
+      toast(T.save_failed);
+    }
+  });
+
+  $("qweather-keypair-gen").addEventListener("click", async () => {
+    if (qweatherPublicKey && !window.confirm(T.warning_cred_keypair_confirm)) return;
+    const btn = $("qweather-keypair-gen");
+    clearQweatherErrors();
+    btn.disabled = true;
+    btn.textContent = T.warning_cred_keypair_generating;
+    try {
+      const data = await api("POST", "/admin/api/qweather-credentials/keypair", {});
+      const result = data.data || {};
+      renderQweatherPubkey(result.public_key || "");
+      $("qweather-private-key").value = "";
+      toast(T.warning_cred_keypair_done);
+    } catch (err) {
+      if (!err.handled) {
+        const error = (err.data && err.data.error) || {};
+        const box = $("qweather-cred-error");
+        box.textContent = error.message || T.warning_cred_keypair_fail;
+        box.hidden = false;
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = T.warning_cred_keypair_gen;
+    }
+  });
 
   $("qweather-save").addEventListener("click", async () => {
     const btn = $("qweather-save");

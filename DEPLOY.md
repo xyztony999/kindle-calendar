@@ -169,7 +169,7 @@ git push
 - **改代码后**：`git push` 即可，约 2~3 分钟自动上线（构建有缓存会更快）
 - **只改配置**（城市/分辨率等）：SSH 到服务器改 `.env`，然后 `docker compose -f docker-compose.acr.yml up -d`
 - **管理端口令**：写在服务器 `/www/wwwroot/kindle-calendar/.env` 的 `ADMIN_PASSWORD`（可另加 `SECRET_KEY`）。Actions 只构建镜像并 `pull` / `up -d`，不会覆盖这份 `.env`，也不会把口令打进镜像。改完执行一次 `mkdir -p data && docker compose -f docker-compose.acr.yml up -d`。`data/` 挂进容器，页面和城市设置在重新部署后还在。编排文件本身不随镜像更新，这次需把仓库里新的 `docker-compose.acr.yml` 同步到服务器一次。
-- **天气预警凭据**：推荐直接在管理端「设备 → 数据源 → 和风天气凭据」填写并保存，凭据写入 `data/qweather_credentials.json`（随 `data/` 卷持久化，不进备份 / 配置导出 / git）。也可用环境变量 `QWEATHER_KEY`、`QWEATHER_API_HOST` 作初始/兜底值（两者须同时提供）；使用 Docker 时如需环境变量生效，须在编排文件的环境变量里透传这两个键。
+- **天气预警凭据**：推荐直接在管理端「设备 → 数据源 → 和风天气凭据」填写并保存（支持 API KEY 或 JWT 两种认证方式；创建凭据时记得在「选择启用的 API」里启用天气预警 API），凭据写入 `data/qweather_credentials.json`（随 `data/` 卷持久化，不进备份 / 配置导出 / git）。也可用环境变量作初始/兜底值：API KEY 方式 `QWEATHER_KEY` + `QWEATHER_API_HOST`；JWT 方式 `QWEATHER_JWT_KID`、`QWEATHER_JWT_ISS`、`QWEATHER_JWT_SUB`、`QWEATHER_JWT_PRIVATE_KEY` + `QWEATHER_API_HOST`（同时配齐时 API KEY 优先）；使用 Docker 时如需环境变量生效，须在编排文件的环境变量里透传这些键。
 - **手动重新部署**：Actions → Deploy to Aliyun → Run workflow
 - **查看日志**：宝塔 → Docker → 容器日志，或 `docker logs -f kindle-calendar`
 

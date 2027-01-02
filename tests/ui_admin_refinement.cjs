@@ -424,7 +424,7 @@ fs.mkdirSync(output, {recursive:true});
   await page.locator('#toast').filter({hasText:/凭据已保存，天气预警已更新|Credentials saved\. Weather alerts updated\./}).waitFor();
   assert.equal(lastPost.method, 'POST');
   assert.match(lastPost.url, /\/admin\/api\/qweather-credentials$/);
-  assert.deepEqual(lastPost.body, {key:'typed-key-xyz', api_host:'abcxyz.qweatherapi.com'});
+  assert.deepEqual(lastPost.body, {auth_type:'apikey', key:'typed-key-xyz', api_host:'abcxyz.qweatherapi.com'});
   assert.equal(lastPost.headers['x-requested-with'], 'kindle-admin');
   await page.locator('#qweather-source').filter({hasText:/已保存|Saved/}).waitFor();
   assert.equal(await page.locator('#qweather-key').inputValue(), '');
@@ -470,6 +470,38 @@ fs.mkdirSync(output, {recursive:true});
   await page.locator('#qweather-cred-error').filter({hasText:/凭据写入失败，未改动/}).waitFor();
   assert.equal(await page.locator('#qweather-save').isEnabled(), true);
   assert.match(await page.locator('#qweather-save').innerText(), /保存凭据|Save credentials/);
+  // 8) JWT 认证方式：认证方式 radio 切换 + JWT 字段回填/不回显私钥 + 提交契约
+  credGet = {ok:true,data:{credential_source:'saved',auth_type:'jwt',api_host:'abcxyz.qweatherapi.com',has_key:false,has_private_key:true,kid:'cred-kid-01',iss:'Q123456789',sub:'proj-001'}};
+  warningSourceState = {id:'warning', ok:true, at:at(1), error:'', enabled:true};
+  await page.reload();
+  await loadDeviceTab();
+  assert.match(await page.locator('#qweather-source').innerText(), /已保存|Saved/);
+  assert.match(await page.locator('#qweather-source').innerText(), /JWT/);
+  await page.locator('#qweather-edit').click();
+  assert.equal(await page.locator('#qweather-jwt-fields').isVisible(), true);
+  assert.equal(await page.locator('#qweather-apikey-fields').isVisible(), false);
+  assert.equal(await page.locator('input[name="qweather-auth"][value="jwt"]').isChecked(), true);
+  assert.equal(await page.locator('#qweather-kid').inputValue(), 'cred-kid-01');
+  assert.equal(await page.locator('#qweather-iss').inputValue(), 'Q123456789');
+  assert.equal(await page.locator('#qweather-sub').inputValue(), 'proj-001');
+  assert.equal(await page.locator('#qweather-private-key').inputValue(), '');
+  assert.match(await page.locator('#qweather-private-key').getAttribute('placeholder'), /已保存，留空不修改|Saved — leave blank to keep/);
+  assert.equal(await page.locator('#qweather-host').inputValue(), 'abcxyz.qweatherapi.com');
+  // 切到 API KEY：KEY 字段出现、JWT 字段隐藏；切回 JWT
+  await page.locator('input[name="qweather-auth"][value="apikey"]').check();
+  assert.equal(await page.locator('#qweather-apikey-fields').isVisible(), true);
+  assert.equal(await page.locator('#qweather-jwt-fields').isVisible(), false);
+  await page.locator('input[name="qweather-auth"][value="jwt"]').check();
+  assert.equal(await page.locator('#qweather-jwt-fields').isVisible(), true);
+  // 填写并保存 JWT → 提交契约含 auth_type=jwt 与 kid/iss/sub/private_key
+  await page.locator('#qweather-kid').fill('cred-kid-02');
+  await page.locator('#qweather-private-key').fill('-----BEGIN PRIVATE KEY-----\nTESTKEY\n-----END PRIVATE KEY-----');
+  postHandler = async route => route.fulfill({json:{ok:true,data:{credential_source:'saved',auth_type:'jwt',api_host:'abcxyz.qweatherapi.com',has_key:false,has_private_key:true,kid:'cred-kid-02',iss:'Q123456789',sub:'proj-001',refreshed:true,warning:{ok:true,at:at(0),error:'',enabled:true}}}});
+  credGet = {ok:true,data:{credential_source:'saved',auth_type:'jwt',api_host:'abcxyz.qweatherapi.com',has_key:false,has_private_key:true,kid:'cred-kid-02',iss:'Q123456789',sub:'proj-001'}};
+  await page.locator('#qweather-save').click();
+  await page.locator('#toast').filter({hasText:/凭据已保存，天气预警已更新|Credentials saved\. Weather alerts updated\./}).waitFor();
+  assert.deepEqual(lastPost.body, {auth_type:'jwt', api_host:'abcxyz.qweatherapi.com', kid:'cred-kid-02', iss:'Q123456789', sub:'proj-001', private_key:'-----BEGIN PRIVATE KEY-----\nTESTKEY\n-----END PRIVATE KEY-----'});
+  assert.equal(await page.locator('#qweather-private-key').inputValue(), '');
   // 9) 中英切换：英文词条 + 错误映射
   credGet = {ok:true,data:{credential_source:'none',has_key:false,api_host:''}};
   warningSourceState = {id:'warning', ok:false, at:at(0), error:'和风预警接口连接失败', enabled:true};

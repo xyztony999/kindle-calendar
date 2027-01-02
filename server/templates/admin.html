@@ -310,7 +310,10 @@
   #qweather-guide, #qweather-env-hint { margin: 0; font-size: 12.5px; line-height: 1.5; }
   #qweather-form { display: grid; gap: 2px; }
   #qweather-form .field { margin-bottom: 6px; font-size: 13px; }
-  #qweather-form input { width: 100%; box-sizing: border-box; max-width: 100%; }
+  #qweather-form input, #qweather-form textarea { width: 100%; box-sizing: border-box; max-width: 100%; }
+  #qweather-form textarea { font-family: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, "Courier New", monospace; font-size: 12px; resize: vertical; }
+  #qweather-auth-types { margin-top: 4px; }
+  #qweather-jwt-hint { margin: 0 0 6px; font-size: 12px; line-height: 1.5; }
   #qweather-form .btn { justify-self: start; margin-top: 2px; }
   #qweather-cred-error { color: var(--bad); font-size: 12px; margin: 0 0 6px; }
   @media (max-width: 767px) {
@@ -974,9 +977,32 @@
             <p id="qweather-guide" class="muted" hidden>{{ ui.warning_cred_guide }}</p>
             <p id="qweather-env-hint" class="muted" hidden>{{ ui.warning_cred_env_hint }}</p>
             <div id="qweather-form" hidden>
-              <label class="field">{{ ui.warning_cred_key }}
-                <input id="qweather-key" type="password" maxlength="128" autocomplete="off" data-field="key">
-              </label>
+              <div class="field">{{ ui.warning_cred_auth_type }}
+                <div class="radios" id="qweather-auth-types">
+                  <label><input type="radio" name="qweather-auth" value="apikey" checked> {{ ui.warning_cred_auth_apikey }}</label>
+                  <label><input type="radio" name="qweather-auth" value="jwt"> {{ ui.warning_cred_auth_jwt }}</label>
+                </div>
+              </div>
+              <div id="qweather-apikey-fields">
+                <label class="field">{{ ui.warning_cred_key }}
+                  <input id="qweather-key" type="password" maxlength="128" autocomplete="off" data-field="key">
+                </label>
+              </div>
+              <div id="qweather-jwt-fields" hidden>
+                <p id="qweather-jwt-hint" class="muted">{{ ui.warning_cred_jwt_hint }}</p>
+                <label class="field">{{ ui.warning_cred_kid }}
+                  <input id="qweather-kid" type="text" maxlength="64" autocomplete="off" data-field="kid">
+                </label>
+                <label class="field">{{ ui.warning_cred_iss }}
+                  <input id="qweather-iss" type="text" maxlength="10" autocomplete="off" data-field="iss">
+                </label>
+                <label class="field">{{ ui.warning_cred_sub }}
+                  <input id="qweather-sub" type="text" maxlength="64" autocomplete="off" data-field="sub">
+                </label>
+                <label class="field">{{ ui.warning_cred_private_key }}
+                  <textarea id="qweather-private-key" rows="4" autocomplete="off" spellcheck="false" data-field="private_key" placeholder="{{ ui.warning_cred_private_key_ph }}"></textarea>
+                </label>
+              </div>
               <label class="field">{{ ui.warning_cred_host }}
                 <input id="qweather-host" type="text" maxlength="253" autocomplete="off" data-field="api_host" placeholder="{{ ui.warning_cred_host_ph }}">
               </label>
@@ -2017,28 +2043,59 @@
 
   function clearQweatherErrors() {
     const box = $("qweather-cred");
-    box.querySelectorAll("input.bad").forEach((el) => el.classList.remove("bad"));
+    box.querySelectorAll("input.bad, textarea.bad").forEach((el) => el.classList.remove("bad"));
     box.querySelectorAll(".field-error").forEach((el) => el.remove());
-    $("qweather-key").removeAttribute("aria-describedby");
-    $("qweather-host").removeAttribute("aria-describedby");
+    ["qweather-key", "qweather-host", "qweather-kid", "qweather-iss", "qweather-sub", "qweather-private-key", "qweather-auth-types"].forEach((id) => {
+      $(id).removeAttribute("aria-describedby");
+    });
     const err = $("qweather-cred-error");
     err.hidden = true;
     err.textContent = "";
   }
 
+  function qweatherAuthType() {
+    const checked = document.querySelector('input[name="qweather-auth"]:checked');
+    return checked && checked.value === "jwt" ? "jwt" : "apikey";
+  }
+
+  function applyQweatherAuthFields() {
+    const jwt = qweatherAuthType() === "jwt";
+    $("qweather-apikey-fields").hidden = jwt;
+    $("qweather-jwt-fields").hidden = !jwt;
+  }
+
+  function setQweatherAuthType(type) {
+    document.querySelectorAll('input[name="qweather-auth"]').forEach((el) => {
+      el.checked = el.value === (type === "jwt" ? "jwt" : "apikey");
+    });
+    applyQweatherAuthFields();
+  }
+
   function applyCredentials(data) {
     const source = data.credential_source === "saved" || data.credential_source === "env" ? data.credential_source : "none";
     const label = source === "saved" ? T.warning_cred_source_saved : source === "env" ? T.warning_cred_source_env : T.warning_cred_source_none;
-    $("qweather-source").textContent = data.api_host && source !== "none" ? label + " · " + data.api_host : label;
+    const auth = data.auth_type === "jwt" ? T.warning_cred_auth_jwt : data.auth_type === "apikey" ? T.warning_cred_auth_apikey : "";
+    const parts = [label];
+    if (source !== "none" && auth) parts.push(auth);
+    if (source !== "none" && data.api_host) parts.push(data.api_host);
+    $("qweather-source").textContent = parts.join(" · ");
     $("qweather-guide").hidden = source !== "none";
     $("qweather-env-hint").hidden = source !== "env";
     $("qweather-edit").hidden = source === "none";
     $("qweather-edit").textContent = T.warning_cred_edit;
     $("qweather-form").hidden = source !== "none";
+    setQweatherAuthType(data.auth_type === "jwt" ? "jwt" : "apikey");
     $("qweather-key").placeholder = source === "saved" && data.has_key ? T.warning_cred_key_saved_ph : T.warning_cred_key_ph;
+    $("qweather-private-key").placeholder = source === "saved" && data.has_private_key ? T.warning_cred_private_key_saved_ph : T.warning_cred_private_key_ph;
+    $("qweather-kid").value = data.kid || "";
+    $("qweather-iss").value = data.iss || "";
+    $("qweather-sub").value = data.sub || "";
     $("qweather-host").value = data.api_host || "";
     clearQweatherErrors();
-    if (source === "env") $("qweather-key").setAttribute("aria-describedby", "qweather-env-hint");
+    if (source === "env") {
+      const activeId = data.auth_type === "jwt" ? "qweather-kid" : "qweather-key";
+      $(activeId).setAttribute("aria-describedby", "qweather-env-hint");
+    }
   }
 
   async function loadCredentials() {
@@ -2064,32 +2121,47 @@
     $("qweather-edit").textContent = opening ? T.warning_cred_close : T.warning_cred_edit;
     if (opening) {
       clearQweatherErrors();
-      $("qweather-key").focus();
+      (qweatherAuthType() === "jwt" ? $("qweather-kid") : $("qweather-key")).focus();
     }
   });
 
+  document.querySelectorAll('input[name="qweather-auth"]').forEach((el) => el.addEventListener("change", applyQweatherAuthFields));
+
   $("qweather-save").addEventListener("click", async () => {
     const btn = $("qweather-save");
+    const authType = qweatherAuthType();
     const keyInput = $("qweather-key");
+    const privateKeyInput = $("qweather-private-key");
     const hostInput = $("qweather-host");
+    const payload = {auth_type: authType, api_host: hostInput.value};
+    if (authType === "jwt") {
+      payload.kid = $("qweather-kid").value;
+      payload.iss = $("qweather-iss").value;
+      payload.sub = $("qweather-sub").value;
+      payload.private_key = privateKeyInput.value;
+    } else {
+      payload.key = keyInput.value;
+    }
     clearQweatherErrors();
     btn.disabled = true;
     btn.textContent = T.warning_cred_saving;
     try {
-      const data = await api("POST", "/admin/api/qweather-credentials", {key: keyInput.value, api_host: hostInput.value});
+      const data = await api("POST", "/admin/api/qweather-credentials", payload);
       const result = data.data || {};
       toast(result.refreshed === true ? T.warning_cred_saved_refreshed : T.warning_cred_saved_failed);
       keyInput.value = "";
+      privateKeyInput.value = "";
       await loadCredentials();
       await refreshSources();
     } catch (err) {
       if (!err.handled) {
         const error = (err.data && err.data.error) || {};
         const details = Array.isArray(error.details) ? error.details : [];
+        const fieldMap = {key: "qweather-key", api_host: "qweather-host", kid: "qweather-kid", iss: "qweather-iss", sub: "qweather-sub", private_key: "qweather-private-key"};
         let firstMessage = "";
         details.forEach((item) => {
           if (!item) return;
-          const target = item.field === "key" ? "qweather-key" : item.field === "api_host" ? "qweather-host" : null;
+          const target = fieldMap[item.field] || null;
           if (!target) return;
           const input = $(target);
           input.classList.add("bad");

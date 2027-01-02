@@ -1,6 +1,6 @@
 # API：weather-alert（和风凭据 / 天气预警拉取与载荷 / 天气预警积木）
 
-- 版本：v1.2（2027-01-02 用户拍板级别词：标题/页眉用色名，积木徽标单字不变）
+- 版本：v1.3（2027-01-02 和风认证双支持：API KEY + JWT；历史 v1.2 级别词色名）
 - PRD：prd-weather-alert.md v1.2（标识符与本文一致：payload 字段 `weather_warning`、系统积木 id `weather_warning`、健康源 id `warning`）
 - 架构锚点：BA/FL v2.2、AA v2.3（S-01-08 天气预警拉取、D-06-08 和风凭据配置、C-01-08 天气预警展示、C-01-01 页眉备注、C-08-03 系统积木 17 种、D-05-04 凭据不入备份、D-05-07 健康五源 + 历史点阵）
 - 功能类型：增强（主数据配置扩展 + 集成对接（出站第三方 API）+ 展示/工具）；单聚合根（台历配置 settings 沿用，不改 settings 字段）；无数据库、无 SQL/DDL；凭据与健康历史为 data 卷 JSON 文件，预警快照为内存态。
@@ -60,19 +60,25 @@
 - **结构**（JSON 对象，仅两键；文档与示例不出现真实值）：
 
 ```json
-{"key": "<QWeather API KEY>", "api_host": "<api-host>.qweatherapi.com"}
+{"auth_type": "apikey", "key": "<QWeather API KEY>", "api_host": "<api-host>.qweatherapi.com"}
+{"auth_type": "jwt", "kid": "<Credential ID>", "iss": "<Q-prefixed Developer ID>", "sub": "<Project ID>", "private_key": "<Ed25519 PKCS8 PEM>", "api_host": "<api-host>.qweatherapi.com"}
 ```
 
 - **写入**：校验通过 → 父目录 mkdir → 写 `qweather_credentials.json.tmp` → `os.replace` 原子替换；尽力 `os.chmod(0o600)`（`OSError` 忽略，Windows 无效果）；写失败 500 `QWEATHER_CREDENTIAL_IO_FAILED`「凭据写入失败，未改动」，内存热态不更新。
-- **读取/容错**：缺失 → 无保存值；JSON 损坏 / 非对象 / 字段类型错 / 空串 → 视为无保存值并 `log.warning`（不主动删坏文件；下次成功保存覆盖）；仅「key 与 api_host 去空白后均非空」才视为完整保存值。
-- **环境变量**：`QWEATHER_KEY`、`QWEATHER_API_HOST`（`os.environ.get(..., "").strip()`；api_host 经同一规范化与域名校验，非法视为未配置并 `log.warning`）。两者同时非空才生效；进程内不热更新 env。
+- **读取/容错**：缺失 → 无保存值；JSON 损坏 / 非对象 / 字段类型错 / 空串 → 视为无保存值并 `log.warning`（不主动删坏文件；下次成功保存覆盖）；旧文件无 `auth_type` 按 `apikey` 兼容；仅「api_host 有效 且 所选认证方式字段齐备且格式有效」才视为完整保存值。
+- **环境变量**：`QWEATHER_KEY`、`QWEATHER_API_HOST`（API KEY 方式）；`QWEATHER_JWT_KID`、`QWEATHER_JWT_ISS`、`QWEATHER_JWT_SUB`、`QWEATHER_JWT_PRIVATE_KEY`（Ed25519 私钥 PEM，支持字面 `\n` 转义）+ `QWEATHER_API_HOST`（JWT 方式）。`QWEATHER_API_HOST` 经同一规范化与域名校验，非法视为未配置并 `log.warning`；API KEY 与 JWT 环境变量同时齐备时 API KEY 优先；进程内不热更新 env。
 - **优先级**：saved > env > none（`credential_source` 枚举，enum-pool §6）。
 - **边界**：不进 settings.json / `settings_version` / 配置导出 JSON / 全量备份 zip / git / 日志 / payload；恢复默认与导入配置不改动该文件；备份白名单（`settings.json`、`quotes_library.json`、`quotes_meta.json`、`quotes_personal.json`）不变——zip 偷带 `qweather_credentials.json` 仍被 `allowed` 校验拒绝 400 `BACKUP_INVALID`。
-- **校验规则**（保存时；失败 400 `QWEATHER_CREDENTIAL_INVALID`，`details: [{field, code, message}]`，field ∈ `{"key","api_host"}`）：
+- **校验规则**（保存时；失败 400 `QWEATHER_CREDENTIAL_INVALID`，`details: [{field, code, message}]`，field ∈ `{"auth_type","key","kid","iss","sub","private_key","api_host"}`）：
 
 | 字段 | 规则 | 失败 message（zh；en 走 translate_message） |
 |---|---|---|
-| `key` | 仅当凭据文件**已有保存 KEY** 且本次 `key` 缺省/空串/仅空白 → 保持原 KEY（不校验既有值）；否则去首尾空白后 1–128 字符、仅可见 ASCII（`\x21-\x7e`，禁空白/换行/控制字符） | 「KEY 须为 1–128 位可见字符」 |
+| `auth_type` | 缺省/空按 `apikey`；否则须为 `apikey` 或 `jwt` | 「认证方式须为 API KEY 或 JWT」 |
+| `key` | 仅当凭据文件**已有保存 API KEY** 且本次 `key` 缺省/空串/仅空白 → 保持原 KEY；否则去首尾空白后 1–128 字符、仅可见 ASCII（`\x21-\x7e`，禁空白/换行/控制字符） | 「KEY 须为 1–128 位可见字符」 |
+| `kid` | JWT 必填；去首尾空白后 1–64 字符、仅可见 ASCII | 「凭据 ID 须为 1–64 位可见字符」 |
+| `iss` | JWT 必填；`^Q[A-Za-z0-9]{9}$`（Q 开头 10 位） | 「开发者 ID 须为 Q 开头的 10 位字符」 |
+| `sub` | JWT 必填；去首尾空白后 1–64 字符、仅可见 ASCII | 「项目 ID 须为 1–64 位可见字符」 |
+| `private_key` | JWT：已有同认证方式保存私钥且本次为空/仅空白 → 保持原私钥；否则须可被 `cryptography` 解析为 Ed25519 私钥 PEM（PKCS8） | 「私钥须为 Ed25519 PEM 私钥」 |
 | `api_host` | 必填；去空白 → 去大小写不敏感的 `https://` 前缀 → 转小写 → 去末尾点 → 匹配域名正则且总长 ≤253；不匹配即报错（`http://`、IP、端口、路径、查询串、用户名、下划线、`..` 均不匹配） | 「API Host 须为和风专属域名（*.qweatherapi.com）」 |
 
 - **API Host 域名正则**：`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,3}qweatherapi\.com$`（1–3 级子域，如 `abcxyz.qweatherapi.com`、`h2a9cf3mhs.xy.qweatherapi.com`；不含裸 `qweatherapi.com`）。
@@ -88,14 +94,14 @@
 
 ## §3 外部接口契约：和风天气预警（出站，ACL）
 
-一手依据：dev.qweather.com 实时天气预警 `/weatheralert/v1/current/{latitude}/{longitude}`、鉴权（API Host + API KEY 头 `X-QW-Api-Key`）、语言说明（BCP 47，有译文才翻译，可能原样/混合语言）、Alert Guide（过期规则）。
+一手依据：dev.qweather.com 实时天气预警 `/weatheralert/v1/current/{latitude}/{longitude}`、鉴权（API Host + 两种方式：API KEY 头 `X-QW-Api-Key` 或 JWT `Authorization: Bearer <EdDSA token>`）、语言说明（BCP 47，有译文才翻译，可能原样/混合语言）、Alert Guide（过期规则）。
 
 ### 3.1 请求构造
 
 | 项 | 值 |
 |---|---|
 | 方法 / URL | `GET https://{api_host}/weatheralert/v1/current/{latitude:.2f}/{longitude:.2f}?lang={lang}` |
-| 头部 | `X-QW-Api-Key: {key}`（不放 query；不与 JWT Bearer 混用） |
+| 头部 | API KEY 方式：`X-QW-Api-Key: {key}`；JWT 方式：`Authorization: Bearer {token}`（不放 query；两种方式不混用）。JWT 签发：header `{"alg":"EdDSA","kid":kid}`，payload `{"sub":sub,"iss":iss,"iat":now-30,"exp":now+900}`，Ed25519 私钥签名；token 按凭据指纹内存缓存，到期前 60s 重签 |
 | 查询参数 | `lang` ∈ {`zh-hans`（zh 桶）, `en`（en 桶）}；**不传** `localTime`（默认 false=UTC，服务端按城市时区换算） |
 | 坐标 | `settings.location.latitude/longitude` 按 `:.2f` 格式化（和风要求最多 2 位小数） |
 | 超时 | 默认 8.0s；城市变更同步重拉取剩余预算（≤4.0s）；首次英文按需拉取 3.0s；凭据保存即时拉取 6.0s |
@@ -181,20 +187,23 @@
 - 响应 200：
 
 ```json
-{"ok": true, "data": {"credential_source": "saved", "has_key": true, "api_host": "abcxyz.qweatherapi.com"}}
+{"ok": true, "data": {"credential_source": "saved", "auth_type": "apikey", "api_host": "abcxyz.qweatherapi.com", "has_key": true, "has_private_key": false, "kid": "", "iss": "", "sub": ""}}
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `credential_source` | string | `qweather_credential_source`：`saved` / `env` / `none`（enum-pool §6） |
-| `has_key` | bool | 当前有效凭据是否有 KEY（**不回显明文或掩码**） |
+| `auth_type` | string | `qweather_auth_type`：`apikey` / `jwt`；`none` 时 `""` |
+| `has_key` | bool | 当前有效凭据是否为 API KEY 方式（**不回显明文或掩码**） |
+| `has_private_key` | bool | 当前有效凭据是否为 JWT 方式且已存私钥（**不回显私钥**） |
+| `kid` / `iss` / `sub` | string | JWT 非机密标识（回显预填）；非 JWT 时 `""` |
 | `api_host` | string | 当前有效 API Host（规范化裸主机名）；`none` 时 `""` |
 
 #### POST /admin/api/qweather-credentials
 
 - 守卫：`require_write`（`X-Requested-With: kindle-admin` + 登录会话；503/403/401 同现有写接口）。
-- 请求：`Content-Type: application/json`，体 `{"key": "...", "api_host": "..."}`（`key` 可缺省/空 = 保持已保存 KEY；`api_host` 必填）；请求体 >2048 字节或非 JSON 对象 → 400 `QWEATHER_CREDENTIAL_INVALID`（「请求体须为不超过 2048 字节的 JSON 对象」）。
-- 处理：`validate_credentials` → 失败 400 `QWEATHER_CREDENTIAL_INVALID`（details 逐字段，原凭据不变、不触发拉取）→ `save_credentials`（原子写 + 热替换）→ `service.refresh_weather_warning(timeout=6.0)` 即时拉取（独立 try，失败不回滚保存）→ 200。
+- 请求：`Content-Type: application/json`，体 `{"auth_type": "apikey|jwt", "api_host": "...", ...}`：`auth_type` 缺省/空按 `apikey`；apikey 带 `key`（可缺省/空 = 保持已保存 KEY）；jwt 带 `kid`/`iss`/`sub`/`private_key`（`private_key` 留空且已有保存私钥 = 保持原私钥；`kid`/`iss`/`sub` 必填回显）；`api_host` 必填；切换认证方式时必须提供新方式的凭据（不跨方式沿用）；请求体 >2048 字节或非 JSON 对象 → 400 `QWEATHER_CREDENTIAL_INVALID`（「请求体须为不超过 2048 字节的 JSON 对象」）。
+- 处理：`validate_credentials`/`validate_jwt_credentials` → 失败 400 `QWEATHER_CREDENTIAL_INVALID`（details 逐字段，原凭据不变、不触发拉取）→ `save_credentials`（原子写 + 热替换）→ `service.refresh_weather_warning(timeout=6.0)` 即时拉取（独立 try，失败不回滚保存）→ 200。
 - 响应 200：
 
 ```json
@@ -203,12 +212,12 @@
 
 | 字段 | 说明 |
 |---|---|
-| `credential_source` / `has_key` / `api_host` | 同 GET（保存后为 `saved`） |
+| `credential_source` / `auth_type` / `has_key` / `has_private_key` / `kid` / `iss` / `sub` / `api_host` | 同 GET（保存后为 `saved`） |
 | `refreshed` | 本次即时拉取是否成功（`weather_warning.refresh().ok`；失败为 false，保存已生效） |
 | `warning` | 拉取后的 `weather_warning.health()` 快照 |
 
-- 错误码：400 `QWEATHER_CREDENTIAL_INVALID`（details，field ∈ `key`/`api_host`）；500 `QWEATHER_CREDENTIAL_IO_FAILED`「凭据写入失败，未改动」；守卫 503/403/401。
-- 安全：响应/日志不含 key；保存串行（模块锁）；不写 settings.json、不改 `settings_version`。
+- 错误码：400 `QWEATHER_CREDENTIAL_INVALID`（details，field ∈ `auth_type`/`key`/`kid`/`iss`/`sub`/`private_key`/`api_host`）；500 `QWEATHER_CREDENTIAL_IO_FAILED`「凭据写入失败，未改动」；守卫 503/403/401。
+- 安全：响应/日志不含 key 与私钥；保存串行（模块锁）；不写 settings.json、不改 `settings_version`。
 
 ### 4.3 拉取时机（`service.py` 接入）
 
@@ -340,6 +349,7 @@ if widget == "weather_warning":
 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
+| v1.3 | 2027-01-02 | 和风认证双支持：§2.2 凭据文件 + `auth_type`/JWT 字段/环境变量/校验；§3.1 认证头 API KEY 或 JWT Bearer；§4.2 GET/POST 契约扩展 auth_type/has_private_key/kid/iss/sub 与 JWT 字段错误码；枚举 `qweather_auth_type`（enum-pool v1.6） |
 | v1.2 | 2027-01-02 | 用户拍板级别词：§4.5 标题/页眉 `LEVEL_ZH` 改为色名（蓝色/黄色/橙色/红色）；§4.3 标签注明徽标单字、标题/页眉色名；§4.6 徽标仍单字不变 |
 | v1.1 | 2027-01-02 | Gate 1 修复：§5 保存成功 toast 改为 `refreshed` 两态文案（`T.warning_cred_saved_refreshed` / `T.warning_cred_saved_failed`，与 interaction 一致）；§4.6 时效格式统一 `MM-DD HH:MM`（英文 `Until MM-DD HH:MM` / `From MM-DD HH:MM`）；§5 API Host placeholder 对齐 `T.warning_cred_host_ph`；引用 PRD v1.2 / AA v2.3 / enum-pool v1.5 |
 | v1.0 | 2027-01-02 | 初版：和风预警出站契约与级别映射、凭据文件/接口与优先级、拉取节拍与语言分桶、payload `weather_warning`、页眉备注置顶、`weather_warning` 积木注册与渲染、健康五源与历史点阵、兼容影响与变更摘要 |

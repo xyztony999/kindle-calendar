@@ -63,8 +63,10 @@ After you save, the Kindle applies the change on its next fetch (at most about 1
 | `SCREEN_HEIGHT` | 1024 | Same |
 | `ADMIN_PASSWORD` | (you choose) | Admin login. Empty disables `/admin` |
 | `SECRET_KEY` | `openssl rand -hex 32` | Session signing |
-| `QWEATHER_KEY` | (optional) | QWeather API KEY, initial/fallback only; credentials saved in the admin take precedence |
-| `QWEATHER_API_HOST` | (optional) | Your dedicated QWeather API Host (`*.qweatherapi.com`); must be paired with the KEY |
+| `QWEATHER_KEY` | (optional) | QWeather API KEY (API KEY auth), initial/fallback only; credentials saved in the admin take precedence |
+| `QWEATHER_API_HOST` | (optional) | Your dedicated QWeather API Host (`*.qweatherapi.com`); must be paired with the chosen auth credential |
+| `QWEATHER_JWT_KID` / `QWEATHER_JWT_ISS` / `QWEATHER_JWT_SUB` | (optional) | JWT auth: credential ID / developer ID (Q-prefixed, 10 chars) / project ID; all four JWT vars must be present (API KEY wins if both set) |
+| `QWEATHER_JWT_PRIVATE_KEY` | (optional) | JWT auth: Ed25519 private key PEM (literal `\n` escapes allowed) |
 
 4. You get a host such as `https://kindle-calendar-xxxx.onrender.com/dashboard.png`. The admin is `/admin` on the same host.
 

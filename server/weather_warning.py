@@ -1,20 +1,25 @@
 """天气预警（和风天气统一源）：凭据管理、出站 ACL 映射、语言分桶缓存与健康状态。
 
-- 凭据：管理端保存值（data/qweather_credentials.json）> 环境变量 QWEATHER_KEY /
-  QWEATHER_API_HOST > 未配置（qweather_credential_source 枚举）。
+- 凭据：管理端保存值（data/qweather_credentials.json）> 环境变量 > 未配置（qweather_credential_source 枚举）。
+  认证方式二选一（qweather_auth_type）：apikey（X-QW-Api-Key 请求头；env QWEATHER_KEY + QWEATHER_API_HOST）
+  或 jwt（Ed25519 签发 Authorization: Bearer；env QWEATHER_JWT_KID/QWEATHER_JWT_ISS/QWEATHER_JWT_SUB/
+  QWEATHER_JWT_PRIVATE_KEY + QWEATHER_API_HOST）。
 - 出站：URL 只由已校验 Host + 固定路径 + 数值坐标 + 枚举 lang 拼装，https 且不跟随重定向，
-  KEY 只放请求头 X-QW-Api-Key，不进 URL/日志/异常信息。
+  凭据只放请求头，不进 URL/日志/异常信息。
 - 缓存：按语言 zh / en 分桶（内存态），成功整份替换、失败保旧；en 懒启用，未成功前回退 zh 原文。
 - 健康：以 zh 桶为准；未配置 enabled=false，不发起请求。
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import os
 import re
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -31,12 +36,22 @@ HOST_MAX = 253
 MAX_ITEMS = 10
 DEFAULT_TIMEOUT_S = 8.0
 
+AUTH_APIKEY = "apikey"
+AUTH_JWT = "jwt"
+AUTH_TYPES = (AUTH_APIKEY, AUTH_JWT)
+KID_MAX = 64
+SUB_MAX = 64
+ISS_RE = re.compile(r"^Q[A-Za-z0-9]{9}$")
+JWT_TTL_S = 900  # token 有效期（秒），远小于和风上限 24h
+JWT_SKEW_S = 30  # iat 提前量
+JWT_RENEW_MARGIN_S = 60  # 到期前多少秒开始重签
+
 LEVEL_ZH = {"blue": "蓝色", "yellow": "黄色", "orange": "橙色", "red": "红色"}  # 标题/页眉色名（「大风橙色预警」）
 LEVEL_EN = {"blue": "Blue", "yellow": "Yellow", "orange": "Orange", "red": "Red"}
 LEVEL_RANK = {"blue": 0, "yellow": 1, "orange": 2, "red": 3}
 _LANG_PARAM = {"zh": "zh-hans", "en": "en"}
 
-ERR_AUTH = "和风凭据无效，请检查 KEY 与 API Host"
+ERR_AUTH = "和风凭据无效，请检查 KEY / JWT 凭据与 API Host"
 ERR_RATE = "和风接口请求过于频繁"
 ERR_CONN = "和风预警接口连接失败"
 ERR_PARSE = "和风预警数据解析失败"
@@ -44,6 +59,11 @@ ERR_HOST = "和风 API Host 无效"
 MSG_KEY_INVALID = "KEY 须为 1–128 位可见字符"
 MSG_HOST_INVALID = "API Host 须为和风专属域名（*.qweatherapi.com）"
 MSG_BODY_INVALID = "请求体须为不超过 2048 字节的 JSON 对象"
+MSG_AUTH_TYPE_INVALID = "认证方式须为 API KEY 或 JWT"
+MSG_KID_INVALID = "凭据 ID 须为 1–64 位可见字符"
+MSG_ISS_INVALID = "开发者 ID 须为 Q 开头的 10 位字符"
+MSG_SUB_INVALID = "项目 ID 须为 1–64 位可见字符"
+MSG_PRIVATE_KEY_INVALID = "私钥须为 Ed25519 PEM 私钥"
 
 
 class CredentialError(Exception):
@@ -98,14 +118,52 @@ def _normalize_host(raw: object) -> str | None:
     return host
 
 
-def _valid_key(raw: object) -> str | None:
-    """KEY 去首尾空白后 1–128 字符且仅可见 ASCII（\x21-\x7e，禁空白/换行/控制字符）。"""
+def _valid_visible(raw: object, max_len: int) -> str | None:
+    """去首尾空白后 1..max_len 字符且仅可见 ASCII（\x21-\x7e，禁空白/换行/控制字符）。"""
     if not isinstance(raw, str):
         return None
     text = raw.strip()
-    if not 1 <= len(text) <= KEY_MAX:
+    if not 1 <= len(text) <= max_len:
         return None
     if any(not (0x21 <= ord(ch) <= 0x7E) for ch in text):
+        return None
+    return text
+
+
+def _valid_key(raw: object) -> str | None:
+    return _valid_visible(raw, KEY_MAX)
+
+
+def _valid_kid(raw: object) -> str | None:
+    return _valid_visible(raw, KID_MAX)
+
+
+def _valid_sub(raw: object) -> str | None:
+    return _valid_visible(raw, SUB_MAX)
+
+
+def _valid_iss(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    return text if ISS_RE.match(text) else None
+
+
+def _valid_pem(raw: object) -> str | None:
+    """校验 Ed25519 私钥 PEM；返回去首尾空白的 PEM 文本（失败 None）。"""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if "BEGIN" not in text or "END" not in text:
+        return None
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        key = serialization.load_pem_private_key(text.encode("utf-8"), password=None)
+    except Exception:
+        return None
+    if not isinstance(key, Ed25519PrivateKey):
         return None
     return text
 
@@ -126,24 +184,55 @@ def _load_saved(path: Path) -> dict | None:
     if not isinstance(raw, dict):
         log.warning("和风凭据文件结构异常，按未配置处理: %s", path.name)
         return None
+    auth_type = raw.get("auth_type")
+    if auth_type in (None, ""):
+        auth_type = AUTH_APIKEY  # 旧文件无 auth_type → 按 API KEY
+    clean_host = _normalize_host(raw.get("api_host"))
+    if auth_type == AUTH_JWT:
+        clean_kid = _valid_kid(raw.get("kid"))
+        clean_iss = _valid_iss(raw.get("iss"))
+        clean_sub = _valid_sub(raw.get("sub"))
+        clean_pem = _valid_pem(raw.get("private_key"))
+        if not (clean_host and clean_kid and clean_iss and clean_sub and clean_pem):
+            log.warning("和风 JWT 凭据文件不完整或无效，按未配置处理: %s", path.name)
+            return None
+        return {
+            "auth_type": AUTH_JWT,
+            "kid": clean_kid,
+            "iss": clean_iss,
+            "sub": clean_sub,
+            "private_key": clean_pem,
+            "api_host": clean_host,
+        }
+    if auth_type != AUTH_APIKEY:
+        log.warning("和风凭据文件认证方式未知，按未配置处理: %s", path.name)
+        return None
     key = raw.get("key")
-    host = raw.get("api_host")
-    if not isinstance(key, str) or not isinstance(host, str):
+    if not isinstance(key, str) or not isinstance(raw.get("api_host"), str):
         log.warning("和风凭据文件字段类型异常，按未配置处理: %s", path.name)
         return None
     clean_key = key.strip()
-    clean_host = _normalize_host(host)
     if not clean_key or not clean_host:
         log.warning("和风凭据文件内容不完整或 Host 无效，按未配置处理: %s", path.name)
         return None
-    return {"key": clean_key, "api_host": clean_host}
+    return {"auth_type": AUTH_APIKEY, "key": clean_key, "api_host": clean_host}
+
+
+def _env_jwt_credentials(host: str) -> dict | None:
+    kid = _valid_kid(os.environ.get("QWEATHER_JWT_KID", ""))
+    iss = _valid_iss(os.environ.get("QWEATHER_JWT_ISS", ""))
+    sub = _valid_sub(os.environ.get("QWEATHER_JWT_SUB", ""))
+    raw_pem = os.environ.get("QWEATHER_JWT_PRIVATE_KEY", "")
+    pem = _valid_pem(raw_pem.replace("\\n", "\n")) if raw_pem else None
+    if not (kid and iss and sub and pem):
+        return None
+    return {"auth_type": AUTH_JWT, "kid": kid, "iss": iss, "sub": sub, "private_key": pem, "api_host": host}
 
 
 def _env_credentials() -> dict | None:
     global _env_warned_host
-    key = os.environ.get("QWEATHER_KEY", "").strip()
     host_raw = os.environ.get("QWEATHER_API_HOST", "").strip()
-    if not key or not host_raw:
+    if not host_raw:
         return None
     host = _normalize_host(host_raw)
     if not host:
@@ -151,7 +240,10 @@ def _env_credentials() -> dict | None:
             _env_warned_host = host_raw
             log.warning("环境变量 QWEATHER_API_HOST 无效，按未配置处理")
         return None
-    return {"key": key, "api_host": host}
+    key = os.environ.get("QWEATHER_KEY", "").strip()
+    if key:
+        return {"auth_type": AUTH_APIKEY, "key": key, "api_host": host}
+    return _env_jwt_credentials(host)
 
 
 def init(path: Path) -> None:
@@ -165,32 +257,61 @@ def init(path: Path) -> None:
         _env_warned_host = ""
 
 
-def resolve_credentials() -> tuple[str, str] | None:
-    """按 saved > env 返回 (key, api_host)；两者须齐备且 Host 通过校验，否则 None。"""
+def _has_complete_saved(saved: dict | None) -> bool:
+    if not saved or not saved.get("api_host"):
+        return False
+    if saved.get("auth_type") == AUTH_JWT:
+        return bool(saved.get("kid") and saved.get("iss") and saved.get("sub") and saved.get("private_key"))
+    return bool(saved.get("key"))
+
+
+def resolve_credentials() -> dict | None:
+    """按 saved > env 返回凭据 dict（含 auth_type / api_host / key 或 kid+iss+sub+private_key）。"""
     with _lock:
         saved = dict(_saved) if _saved else None
-    if saved and saved.get("key") and saved.get("api_host"):
-        return saved["key"], saved["api_host"]
-    env = _env_credentials()
-    if env:
-        return env["key"], env["api_host"]
-    return None
+    if _has_complete_saved(saved):
+        return saved
+    return _env_credentials()
+
+
+def _status_of(creds: dict | None, source: str) -> dict:
+    status = {
+        "credential_source": source,
+        "auth_type": "",
+        "api_host": "",
+        "has_key": False,
+        "has_private_key": False,
+        "kid": "",
+        "iss": "",
+        "sub": "",
+    }
+    if creds:
+        status["auth_type"] = creds.get("auth_type") or AUTH_APIKEY
+        status["api_host"] = creds.get("api_host") or ""
+        if status["auth_type"] == AUTH_JWT:
+            status["has_private_key"] = bool(creds.get("private_key"))
+            status["kid"] = creds.get("kid") or ""
+            status["iss"] = creds.get("iss") or ""
+            status["sub"] = creds.get("sub") or ""
+        else:
+            status["has_key"] = bool(creds.get("key"))
+    return status
 
 
 def credentials_status() -> dict:
-    """凭据状态（不回显 KEY）；credential_source 取 qweather_credential_source 枚举。"""
+    """凭据状态（不回显 KEY / 私钥）；credential_source 取 qweather_credential_source 枚举。"""
     with _lock:
         saved = dict(_saved) if _saved else None
-    if saved and saved.get("key") and saved.get("api_host"):
-        return {"credential_source": "saved", "has_key": True, "api_host": saved["api_host"]}
+    if _has_complete_saved(saved):
+        return _status_of(saved, "saved")
     env = _env_credentials()
     if env:
-        return {"credential_source": "env", "has_key": True, "api_host": env["api_host"]}
-    return {"credential_source": "none", "has_key": False, "api_host": ""}
+        return _status_of(env, "env")
+    return _status_of(None, "none")
 
 
 def validate_credentials(key: object, api_host: object, has_saved_key: bool) -> list[dict]:
-    """纯校验：返回 details 列表（空列表=通过）；不落盘、不改内存。"""
+    """API KEY 纯校验：返回 details 列表（空列表=通过）；不落盘、不改内存。"""
     details: list[dict] = []
     keep_key = bool(has_saved_key) and (key is None or (isinstance(key, str) and key.strip() == ""))
     if not keep_key and _valid_key(key) is None:
@@ -200,21 +321,87 @@ def validate_credentials(key: object, api_host: object, has_saved_key: bool) -> 
     return details
 
 
-def save_credentials(key: object, api_host: object) -> dict:
+def validate_jwt_credentials(
+    kid: object,
+    iss: object,
+    sub: object,
+    private_key: object,
+    api_host: object,
+    has_saved_private_key: bool,
+) -> list[dict]:
+    """JWT 纯校验：kid/iss/sub 必填（非机密，回显预填）；私钥留空且已保存时保留旧值。"""
+    details: list[dict] = []
+    if _valid_kid(kid) is None:
+        details.append(_detail("kid", MSG_KID_INVALID))
+    if _valid_iss(iss) is None:
+        details.append(_detail("iss", MSG_ISS_INVALID))
+    if _valid_sub(sub) is None:
+        details.append(_detail("sub", MSG_SUB_INVALID))
+    keep_pem = bool(has_saved_private_key) and (
+        private_key is None or (isinstance(private_key, str) and private_key.strip() == "")
+    )
+    if not keep_pem and _valid_pem(private_key) is None:
+        details.append(_detail("private_key", MSG_PRIVATE_KEY_INVALID))
+    if _normalize_host(api_host) is None:
+        details.append(_detail("api_host", MSG_HOST_INVALID))
+    return details
+
+
+def _normalize_auth_type(raw: object) -> str | None:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return AUTH_APIKEY
+    if isinstance(raw, str):
+        value = raw.strip().lower()
+        if value in AUTH_TYPES:
+            return value
+    return None
+
+
+def save_credentials(
+    key: object = None,
+    api_host: object = None,
+    *,
+    auth_type: object = None,
+    kid: object = None,
+    iss: object = None,
+    sub: object = None,
+    private_key: object = None,
+) -> dict:
     """校验 → 规范化 → 原子写凭据文件 → 热替换内存；返回 credentials_status()。"""
     global _saved
     with _lock:
-        has_saved_key = bool(_saved and _saved.get("key"))
-        details = validate_credentials(key, api_host, has_saved_key)
-        if details:
-            raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", details)
-        if key is None or (isinstance(key, str) and key.strip() == ""):
-            new_key = _saved["key"] if _saved else ""
+        auth = _normalize_auth_type(auth_type)
+        if auth is None:
+            raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", [_detail("auth_type", MSG_AUTH_TYPE_INVALID)])
+        if auth == AUTH_JWT:
+            has_saved_pem = bool(_saved and _saved.get("auth_type") == AUTH_JWT and _saved.get("private_key"))
+            details = validate_jwt_credentials(kid, iss, sub, private_key, api_host, has_saved_pem)
+            if details:
+                raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", details)
+            if private_key is None or (isinstance(private_key, str) and private_key.strip() == ""):
+                new_pem = _saved["private_key"] if _saved else ""
+            else:
+                new_pem = _valid_pem(private_key) or ""
+            new_saved = {
+                "auth_type": AUTH_JWT,
+                "kid": _valid_kid(kid) or "",
+                "iss": _valid_iss(iss) or "",
+                "sub": _valid_sub(sub) or "",
+                "private_key": new_pem,
+                "api_host": _normalize_host(api_host) or "",
+            }
         else:
-            new_key = _valid_key(key) or ""
-        new_host = _normalize_host(api_host) or ""
+            has_saved_key = bool(_saved and _saved.get("auth_type") != AUTH_JWT and _saved.get("key"))
+            details = validate_credentials(key, api_host, has_saved_key)
+            if details:
+                raise CredentialError("QWEATHER_CREDENTIAL_INVALID", "凭据校验失败", details)
+            if key is None or (isinstance(key, str) and key.strip() == ""):
+                new_key = _saved["key"] if has_saved_key and _saved else ""
+            else:
+                new_key = _valid_key(key) or ""
+            new_saved = {"auth_type": AUTH_APIKEY, "key": new_key, "api_host": _normalize_host(api_host) or ""}
         path = _credential_path()
-        raw = (json.dumps({"key": new_key, "api_host": new_host}, ensure_ascii=False) + "\n").encode("utf-8")
+        raw = (json.dumps(new_saved, ensure_ascii=False) + "\n").encode("utf-8")
         tmp = path.with_name(path.name + ".tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,7 +418,7 @@ def save_credentials(key: object, api_host: object) -> dict:
             os.chmod(path, 0o600)
         except OSError:
             pass
-        _saved = {"key": new_key, "api_host": new_host}
+        _saved = new_saved
     return credentials_status()
 
 
@@ -395,9 +582,65 @@ def parse_alerts(payload: object, tz_name: str, lang: str, now: datetime) -> lis
     return items[:MAX_ITEMS]
 
 
+_jwt_lock = threading.Lock()
+_jwt_cache: dict = {"fingerprint": "", "token": "", "exp": 0}
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _jwt_fingerprint(creds: dict) -> str:
+    material = "\n".join(str(creds.get(k) or "") for k in ("kid", "iss", "sub", "private_key"))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _sign_jwt(creds: dict, now_ts: float | None = None) -> tuple[str, int]:
+    """Ed25519 签发 JWT：header {alg: EdDSA, kid}；payload {sub, iss, iat, exp}。返回 (token, exp)。"""
+    from cryptography.hazmat.primitives import serialization
+
+    private_key = serialization.load_pem_private_key(creds["private_key"].encode("utf-8"), password=None)
+    now = int(now_ts if now_ts is not None else time.time())
+    iat = now - JWT_SKEW_S
+    exp = now + JWT_TTL_S
+    header = {"alg": "EdDSA", "kid": creds["kid"]}
+    payload = {"sub": creds["sub"], "iss": creds["iss"], "iat": iat, "exp": exp}
+    head_b64 = _b64url(json.dumps(header, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    body_b64 = _b64url(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    signing_input = f"{head_b64}.{body_b64}".encode("ascii")
+    signature = private_key.sign(signing_input)
+    return f"{head_b64}.{body_b64}.{_b64url(signature)}", exp
+
+
+def _jwt_token(creds: dict, now_ts: float | None = None) -> str | None:
+    """带缓存的 JWT：同凭据在到期前复用；签发失败返回 None（调用方按凭据无效处理）。"""
+    now = now_ts if now_ts is not None else time.time()
+    fingerprint = _jwt_fingerprint(creds)
+    with _jwt_lock:
+        if _jwt_cache["fingerprint"] == fingerprint and _jwt_cache["exp"] - JWT_RENEW_MARGIN_S > now:
+            return _jwt_cache["token"]
+    try:
+        token, exp = _sign_jwt(creds, now)
+    except Exception as exc:
+        log.warning("和风 JWT 签发失败: %s", type(exc).__name__)
+        return None
+    with _jwt_lock:
+        _jwt_cache.update(fingerprint=fingerprint, token=token, exp=exp)
+    return token
+
+
+def _auth_headers(creds: dict, now_ts: float | None = None) -> dict | None:
+    """认证凭据只放请求头：JWT → Authorization: Bearer；API KEY → X-QW-Api-Key。"""
+    if creds.get("auth_type") == AUTH_JWT:
+        token = _jwt_token(creds, now_ts)
+        if not token:
+            return None
+        return {"Authorization": f"Bearer {token}"}
+    return {"X-QW-Api-Key": str(creds.get("key") or "")}
+
+
 def _fetch_lang(
-    key: str,
-    host: str,
+    creds: dict,
     latitude: float,
     longitude: float,
     tz_name: str,
@@ -406,6 +649,7 @@ def _fetch_lang(
     now: datetime,
 ) -> tuple[list[dict] | None, str]:
     """单次拉取单个语言桶：成功返回 (items, "")，失败返回 (None, 人话错误)。"""
+    host = str(creds.get("api_host") or "")
     try:
         url = f"https://{host}/weatheralert/v1/current/{float(latitude):.2f}/{float(longitude):.2f}"
     except (TypeError, ValueError):
@@ -413,11 +657,14 @@ def _fetch_lang(
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname != host or parts.port is not None or not HOST_RE.match(host):
         return None, ERR_HOST
+    headers = _auth_headers(creds)
+    if headers is None:
+        return None, ERR_AUTH
     try:
         resp = requests.get(
             url,
             params={"lang": _LANG_PARAM.get(lang, "zh-hans")},
-            headers={"X-QW-Api-Key": key},
+            headers=headers,
             timeout=timeout,
             allow_redirects=False,
         )
@@ -461,7 +708,6 @@ def refresh(latitude: float, longitude: float, tz_name: str, langs: list[str], t
         with _lock:
             _reset_buckets_locked()
         return {"ok": False, "error": "", "configured": False}
-    key, host = creds
     wanted = [lang for lang in ("zh", "en") if lang in (langs or [])]
     if not wanted:
         wanted = ["zh"]
@@ -472,7 +718,7 @@ def refresh(latitude: float, longitude: float, tz_name: str, langs: list[str], t
     results: dict[str, dict] = {}
     for lang in wanted:
         now = datetime.now(tz)
-        items, error = _fetch_lang(key, host, latitude, longitude, tz_name, lang, timeout, now)
+        items, error = _fetch_lang(creds, latitude, longitude, tz_name, lang, timeout, now)
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with _lock:
             bucket = _buckets[lang]

@@ -1,8 +1,8 @@
 # 管理端天气预警接入交互增量（weather-alert）
 
-v1.2 / 2027-01-02，继承 interaction-admin-content-pack 与 interaction-quote-library-refresh 的侧栏工作台定稿（docs/v2-design.md §12）。视觉零变更：暖纸 tokens、胶囊按钮、分区头语言全部沿用；本轮只在「设备」分区数据源健康卡内新增预警源行、凭据设置区与点阵一行，并让画布编辑器自动出现「天气预警」积木。
+v1.3 / 2027-01-02，继承 interaction-admin-content-pack 与 interaction-quote-library-refresh 的侧栏工作台定稿（docs/v2-design.md §12）。视觉零变更：暖纸 tokens、胶囊按钮、分区头语言全部沿用；本轮只在「设备」分区数据源健康卡内新增预警源行、凭据设置区与点阵一行，并让画布编辑器自动出现「天气预警」积木。
 
-契约依据：api-weather-alert.md v1.2（§4.2 凭据接口 / §4.7 健康 / §4.5 页眉 / §4.6 积木 / §2.1 积木注册）。下文 `T.xxx` 为 `locale.py` `admin_ui` 词条（zh/en 同提交，见 i18n 节）。
+契约依据：api-weather-alert.md v1.3（§4.2 凭据接口 / §4.7 健康 / §4.5 页眉 / §4.6 积木 / §2.1 积木注册）。下文 `T.xxx` 为 `locale.py` `admin_ui` 词条（zh/en 同提交，见 i18n 节）。
 
 ## 1. 设备分区：数据源健康卡（#section=device → #card-sources）
 
@@ -51,7 +51,9 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
   - `#qweather-guide`（`p.muted`，仅 `credential_source === "none"` 显示；`T.warning_cred_guide`）
   - `#qweather-env-hint`（`p.muted`，仅 `credential_source === "env"` 显示；`T.warning_cred_env_hint`）
   - `#qweather-form`
-    - `label.field` KEY：`#qweather-key`（`type="password"`、`maxlength="128"`、`autocomplete="off"`、`data-field="key"`）
+    - `div.field` 认证方式：`#qweather-auth-types`（`.radios`），`input[name="qweather-auth"]` 两档：`apikey`（`T.warning_cred_auth_apikey`「API KEY」）/ `jwt`（`T.warning_cred_auth_jwt`「JWT」）；默认 `apikey`；切换仅显隐下方字段组
+    - `#qweather-apikey-fields`（API KEY 方式显示）：`label.field` KEY：`#qweather-key`（`type="password"`、`maxlength="128"`、`autocomplete="off"`、`data-field="key"`）
+    - `#qweather-jwt-fields`（JWT 方式显示，默认 hidden）：`p#qweather-jwt-hint`（`T.warning_cred_jwt_hint`）；`#qweather-kid`（`maxlength="64"`、`data-field="kid"`、`T.warning_cred_kid`）；`#qweather-iss`（`maxlength="10"`、`data-field="iss"`、`T.warning_cred_iss`）；`#qweather-sub`（`maxlength="64"`、`data-field="sub"`、`T.warning_cred_sub`）；`#qweather-private-key`（`textarea rows=4`、`autocomplete="off"`、`spellcheck="false"`、`data-field="private_key"`、`T.warning_cred_private_key`，placeholder 取 `T.warning_cred_private_key_ph` / `T.warning_cred_private_key_saved_ph`）
     - `label.field` API Host：`#qweather-host`（`type="text"`、`maxlength="253"`、`autocomplete="off"`、`data-field="api_host"`、placeholder 取 `T.warning_cred_host_ph`「例如 abcxyz.qweatherapi.com」/ "e.g. abcxyz.qweatherapi.com"）
     - `#qweather-cred-error`（`aria-live="polite"`，默认 `hidden`）
     - `#qweather-save`（`button.btn` 描边次按钮，非主按钮；`T.warning_cred_save`）
@@ -61,11 +63,12 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 | `credential_source` | `#qweather-source` | 引导 / 提示 | 表单默认 | `#qweather-edit` |
 |---|---|---|---|---|
 | `none` | `T.warning_cred_source_none`（未配置） | 引导可见（env 提示隐藏） | **展开**（不可收起） | 隐藏 |
-| `saved` | `T.warning_cred_source_saved`（已保存）· `api_host` | 均隐藏 | **收起** | 显示「修改凭据」；点击展开→文案变「收起」 |
-| `env` | `T.warning_cred_source_env`（来自环境变量）· `api_host` | env 提示可见（引导隐藏） | **收起** | 同上 |
+| `saved` | `T.warning_cred_source_saved`（已保存）· 认证方式（`API KEY`/`JWT`）· `api_host` | 均隐藏 | **收起** | 显示「修改凭据」；点击展开→文案变「收起」 |
+| `env` | `T.warning_cred_source_env`（来自环境变量）· 认证方式 · `api_host` | env 提示可见（引导隐藏） | **收起** | 同上 |
 
-- KEY 输入框**永不由服务端/轮询回填**；placeholder 规则：`credential_source === "saved" && has_key` → `T.warning_cred_key_saved_ph`（「已保存，留空不修改」）；否则 `T.warning_cred_key_ph`（「填写和风 KEY」）。
-- API Host 输入框：`loadCredentials()` 时回填 `api_host`（未配置为空）；**30 秒轮询不回写输入框**（避免打断编辑）。
+- 认证方式 radio 按 `data.auth_type` 预选（`saved`/`env` 的认证方式；`none` 默认 `apikey`）；切到 `jwt` 显示 JWT 字段组、隐藏 KEY 字段，切回 `apikey` 反之。
+- KEY 输入框与私钥 textarea **永不由服务端/轮询回填**；placeholder 规则：`credential_source === "saved" && has_key` → `T.warning_cred_key_saved_ph`（「已保存，留空不修改」）；否则 `T.warning_cred_key_ph`（「填写和风 KEY」）；私钥同理（`has_private_key` → `T.warning_cred_private_key_saved_ph` / `T.warning_cred_private_key_ph`）。
+- `kid` / `iss` / `sub` 非机密，`loadCredentials()` 时回填（未配置为空）；API Host 输入框：`loadCredentials()` 时回填 `api_host`（未配置为空）；**30 秒轮询不回写输入框**（避免打断编辑）。
 
 ### 2.2 加载时机（loadCredentials）
 
@@ -77,14 +80,14 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 ### 2.3 保存流程（saveCredentials）
 
 1. 点击 `#qweather-save` → 按钮禁用 + 文案 `T.warning_cred_saving`（「保存中…」）；清空旧错误（`.bad`、`.field-error`、`#qweather-cred-error`）。
-2. `api("POST", "/admin/api/qweather-credentials", {key: keyInput.value, api_host: hostInput.value})`（`api()` 自动带 `X-Requested-With` 与 JSON Content-Type）。
+2. 取当前认证方式 `authType`（radio 选中值）；`payload = {auth_type: authType, api_host}`：`apikey` 加 `key`，`jwt` 加 `kid`/`iss`/`sub`/`private_key`；`api("POST", "/admin/api/qweather-credentials", payload)`（`api()` 自动带 `X-Requested-With` 与 JSON Content-Type）。
 3. **成功 200**：
    - `refreshed === true` → toast `T.warning_cred_saved_refreshed`（「凭据已保存，天气预警已更新」）；
    - `refreshed === false` → toast `T.warning_cred_saved_failed`（「凭据已保存，天气预警暂未拉到」），健康卡预警行随即显示失败 + 错误（数据来自 `warning` 或随后 `refreshSources`）；
-   - 清空 `#qweather-key` 值（安全：不回显、不留存）；`await loadCredentials()` → 来源变「已保存」、表单收起；`await refreshSources()` 刷五行与点阵；
+   - 清空 `#qweather-key` 与 `#qweather-private-key` 值（安全：不回显、不留存）；`await loadCredentials()` → 来源变「已保存」、表单收起；`await refreshSources()` 刷五行与点阵；
    - 按钮恢复可点 + 文案恢复。
 4. **失败 400 `QWEATHER_CREDENTIAL_INVALID`**：
-   - `error.details` 逐条映射到字段：`field === "key"` → `#qweather-key`，`field === "api_host"` → `#qweather-host`（限定在 `#qweather-cred` 内查询，避免与 settings 全局 `data-field` 冲突）；输入加 `.bad`，输入后插入 `.field-error`（`item.message`，已由后端 `_request_lang()` 本地化）；
+   - `error.details` 逐条映射到字段：`key`→`#qweather-key`、`api_host`→`#qweather-host`、`kid`→`#qweather-kid`、`iss`→`#qweather-iss`、`sub`→`#qweather-sub`、`private_key`→`#qweather-private-key`（限定在 `#qweather-cred` 内查询，避免与 settings 全局 `data-field` 冲突）；输入加 `.bad`，输入后插入 `.field-error`（`item.message`，已由后端 `_request_lang()` 本地化）；`auth_type` 等未映射字段错误只进顶部错误框；
    - `#qweather-cred-error` 显示首条 message（无 details 显示 `error.message`），`hidden=false`，`aria-live` 播报；
    - **输入值保留**供修正；已保存凭据与来源标注不变；按钮恢复。
 5. **失败 500 `QWEATHER_CREDENTIAL_IO_FAILED` / 网络错误**：`#qweather-cred-error` 显示 `error.message`（或 `T.save_failed`）；输入值保留；按钮恢复；不改变来源标注。
@@ -150,8 +153,18 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 | `warning_cred_source_saved` | 已保存 | Saved |
 | `warning_cred_source_env` | 来自环境变量 | From environment variables |
 | `warning_cred_source_none` | 未配置 | Not configured |
-| `warning_cred_guide` | 还没有配置和风天气。去和风天气控制台注册免费订阅并创建项目，拿到专属 API Host 与 KEY 后填入下方，保存即生效。 | QWeather is not configured. Sign up for the free plan in the QWeather console, create a project, then paste its API Host and KEY below. Saving takes effect immediately. |
+| `warning_cred_guide` | 还没有配置和风天气。去和风天气控制台注册免费订阅并创建凭据（选 API KEY 或 JWT，并在「选择启用的 API」里启用天气预警 API），拿到专属 API Host 与凭据后填入下方，保存即生效。 | QWeather is not configured. Sign up for the free plan in the QWeather console and create a credential (choose API KEY or JWT; under enabled APIs make sure the Weather Alert API is enabled). Paste its API Host and credentials below — saving takes effect immediately. |
 | `warning_cred_env_hint` | 当前使用环境变量中的凭据；保存后将改用此处填写的值。 | Currently using credentials from environment variables. Saving here will replace them. |
+| `warning_cred_auth_type` | 认证方式 | Authentication |
+| `warning_cred_auth_apikey` | API KEY | API KEY |
+| `warning_cred_auth_jwt` | JWT | JWT |
+| `warning_cred_kid` | 凭据 ID（kid） | Credential ID (kid) |
+| `warning_cred_iss` | 开发者 ID（iss，Q 开头） | Developer ID (iss, Q-prefixed) |
+| `warning_cred_sub` | 项目 ID（sub） | Project ID (sub) |
+| `warning_cred_private_key` | Ed25519 私钥（PEM） | Ed25519 private key (PEM) |
+| `warning_cred_private_key_ph` | 粘贴 Ed25519 私钥 PEM | Paste the Ed25519 private key PEM |
+| `warning_cred_private_key_saved_ph` | 已保存，留空不修改 | Saved — leave blank to keep |
+| `warning_cred_jwt_hint` | 在和风控制台创建 JWT 凭据时上传 Ed25519 公钥，然后把配对的私钥粘贴到此处。 | When creating a JWT credential in the QWeather console, upload the public key of your Ed25519 key pair and paste the matching private key here. |
 | `warning_cred_key` | KEY | KEY |
 | `warning_cred_key_ph` | 填写和风 KEY | QWeather API KEY |
 | `warning_cred_key_saved_ph` | 已保存，留空不修改 | Saved — leave blank to keep |
@@ -164,7 +177,7 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 | `warning_cred_saved_refreshed` | 凭据已保存，天气预警已更新 | Credentials saved. Weather alerts updated. |
 | `warning_cred_saved_failed` | 凭据已保存，天气预警暂未拉到 | Credentials saved, but weather alerts could not be fetched yet. |
 | `warning_history_off` | 未配置 | Not configured |
-| `warning_err_auth` | 和风凭据无效，请检查 KEY 与 API Host | QWeather credentials are invalid. Check the KEY and API Host. |
+| `warning_err_auth` | 和风凭据无效，请检查 KEY / JWT 凭据与 API Host | QWeather credentials are invalid. Check the KEY / JWT credential and API Host. |
 | `warning_err_rate` | 和风接口请求过于频繁 | QWeather rate limit reached. Try again later. |
 | `warning_err_status` | 和风预警接口返回 {status} | QWeather alert API returned {status} |
 | `warning_err_net` | 和风预警接口连接失败 | Could not reach the QWeather alert API |
@@ -175,7 +188,7 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 
 ### 8.2 `locale.py` `_EXACT` / `_PATTERNS`（后端 translate_message：校验与健康错误）
 
-- `_EXACT`：`KEY 须为 1–128 位可见字符` → "The KEY must be 1–128 visible characters"；`API Host 须为和风专属域名（*.qweatherapi.com）` → "API Host must be a QWeather host (*.qweatherapi.com)"；`请求体须为不超过 2048 字节的 JSON 对象` → "Request must be a JSON object of at most 2048 bytes"；`凭据写入失败，未改动` → "Could not save credentials. Nothing was changed"；§8.1 六条 `warning_err_*` 的中文原文 → 对应英文。
+- `_EXACT`：`KEY 须为 1–128 位可见字符` → "The KEY must be 1–128 visible characters"；`API Host 须为和风专属域名（*.qweatherapi.com）` → "API Host must be a QWeather host (*.qweatherapi.com)"；`请求体须为不超过 2048 字节的 JSON 对象` → "Request must be a JSON object of at most 2048 bytes"；`凭据写入失败，未改动` → "Could not save credentials. Nothing was changed"；`认证方式须为 API KEY 或 JWT` → "Authentication must be API KEY or JWT"；`凭据 ID 须为 1–64 位可见字符` / `开发者 ID 须为 Q 开头的 10 位字符` / `项目 ID 须为 1–64 位可见字符` / `私钥须为 Ed25519 PEM 私钥` 及 §8.1 六条 `warning_err_*` 的中文原文 → 对应英文。
 - `_PATTERNS`：`^和风预警接口返回 (\d+)$` → `QWeather alert API returned {0}`。
 - 前端健康卡错误摘要映射：`admin.html` 内建 zh 原文 → `T.warning_err_*` 小表（含前缀匹配「和风预警接口返回 N」），未命中显示原文。
 
@@ -225,6 +238,7 @@ DOM 结构（放入 #card-sources，data-section 沿用 device）：
 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
+| v1.3 | 2027-01-02 | 和风认证双支持：§2 凭据表单加认证方式 radio（API KEY / JWT）与 JWT 字段组（kid/iss/sub/私钥 textarea），保存/错误字段映射、i18n 词条、`_EXACT` 同步；E2E 断言点补 JWT 场景 |
 | v1.2 | 2027-01-02 | 用户拍板级别词：§8.3 标题/页眉级别词改为色名（蓝色/黄色/橙色/红色），积木徽标仍单字（蓝/黄/橙/红）；与 API v1.2 / PRD v1.3 一致 |
 | v1.1 | 2027-01-02 | Gate 1 修复：时效格式统一 `MM-DD HH:MM`（英文 `Until/From MM-DD HH:MM`，与 API §4.6 一致）；§2 API Host placeholder 改为引用 `T.warning_cred_host_ph`（与 §8.1 一致）；§9 E2E stub 补齐 `{ok:true,data:{…}}` 响应外层；契约依据升级 api-weather-alert.md v1.1 |
 | v1.0 | 2027-01-02 | 初版：数据源健康卡预警源三态 + 凭据设置区（空态/引导/错误/保存流程）+ 点阵 warning 行 + 画布积木自动出现 + Action↔契约对齐 + i18n zh/en 清单 + E2E 断言点 + 待复核 14 项 |

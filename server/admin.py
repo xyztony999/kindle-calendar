@@ -421,7 +421,15 @@ def create_admin_blueprint(service) -> Blueprint:
                 [{"field": "", "code": "QWEATHER_CREDENTIAL_INVALID", "message": weather_warning.MSG_BODY_INVALID}],
             )
         try:
-            status = weather_warning.save_credentials(body.get("key"), body.get("api_host"))
+            status = weather_warning.save_credentials(
+                body.get("key"),
+                body.get("api_host"),
+                auth_type=body.get("auth_type"),
+                kid=body.get("kid"),
+                iss=body.get("iss"),
+                sub=body.get("sub"),
+                private_key=body.get("private_key"),
+            )
         except weather_warning.CredentialError as exc:
             status_code = 500 if exc.code == "QWEATHER_CREDENTIAL_IO_FAILED" else 400
             return _api_error(exc.code, exc.message, status_code, exc.details)

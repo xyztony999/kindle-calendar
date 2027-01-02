@@ -41,12 +41,14 @@ field_kind code+label：number=数字，time=时间，date=日期，short_text=�
 | 枚举名 | 取值 | 说明 | 引用方 |
 |--------|------|------|--------|
 | `warning_level` | blue / yellow / orange / red | 天气预警级别（code+label：blue=蓝、yellow=黄、orange=橙、red=红；英文 Blue/Yellow/Orange/Red），全序 red > orange > yellow > blue。映射：和风 `color.code` 优先（blue→blue，yellow/amber→yellow，orange→orange，red→red），其余颜色或缺失按 `severity` 回退（extreme→red，severe→orange，moderate→yellow，minor/unknown→blue） | prd-weather-alert.md R3.1/R3.6；api-weather-alert.md §3.3 |
-| `qweather_credential_source` | saved / env / none | 和风凭据来源：saved=管理端保存（data 卷独立文件，优先）；env=环境变量 QWEATHER_KEY/QWEATHER_API_HOST（初始/兜底）；none=未配置（无完整凭据） | prd-weather-alert.md R1.1/R1.3；api-weather-alert.md §2.2/§4.2 |
+| `qweather_credential_source` | saved / env / none | 和风凭据来源：saved=管理端保存（data 卷独立文件，优先）；env=环境变量（API KEY 用 QWEATHER_KEY+QWEATHER_API_HOST；JWT 用 QWEATHER_JWT_KID/ISS/SUB/PRIVATE_KEY+QWEATHER_API_HOST）；none=未配置（无完整凭据） | prd-weather-alert.md R1.1/R1.3；api-weather-alert.md §2.2/§4.2 |
+| `qweather_auth_type` | apikey / jwt | 和风认证方式：apikey=API KEY 请求头 X-QW-Api-Key；jwt=Ed25519 签发 JWT（Authorization: Bearer，header alg=EdDSA+kid，payload sub/iss/iat/exp）；旧凭据文件无此字段按 apikey 兼容 | prd-weather-alert.md R1.1/R1.2/R1.4；api-weather-alert.md §2.2/§3.1/§4.2 |
 
 ## 更新记录
 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
+| v1.6 | 2027-01-02 | 新增 `qweather_auth_type`（apikey / jwt）；`qweather_credential_source` 说明补 JWT 环境变量 |
 | v1.5 | 2027-01-02 | Gate 1 修复：`warning_level` 引用方更正为 api-weather-alert.md §3.3（实际定义节号） |
 | v1.4 | 2027-01-02 | 新增 §6 weather-alert：`warning_level`（blue/yellow/orange/red）与 `qweather_credential_source`（saved/env/none） |
 | v1.3 | 2026-11-24 | `quote_mode` 更正为四态 library/online/custom/personal（补录 quote-library 轮漏记的 library，新增 personal；offline 降为兼容别名） |

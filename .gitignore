@@ -9,3 +9,4 @@ kindle/config.sh
 data/
 .mimosa/
 .claude/.profile-mounts.json
+.zcode/

@@ -9,7 +9,7 @@ from server.layout import DESIGN, block_options, block_region_key, clock_rect_fo
 from server.locale import is_en
 from server.render import style as style
 from server.render.pages import almanac as almanac_page
-from server.render.pages import common, detail as detail_page, month as month_page, schedule as schedule_page, today, week as week_page
+from server.render.pages import common, detail as detail_page, month as month_page, schedule as schedule_page, today, warning as warning_page, week as week_page
 from server.render.regions import Rect
 
 
@@ -42,6 +42,8 @@ def _system_image(widget: str, payload: dict, rect: Rect, font_path: str, page: 
         return schedule_page.render_schedule(payload, rect, font_path, options=options)
     if widget == "countdown":
         return schedule_page.render_countdown(payload, rect, font_path, options=options)
+    if widget == "weather_warning":
+        return warning_page.render_warning(payload, rect, font_path)
     return Image.new("L", (rect.w, rect.h), style.PAPER)
 
 

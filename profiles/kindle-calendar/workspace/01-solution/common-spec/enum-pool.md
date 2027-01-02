@@ -36,10 +36,19 @@ data_style code+label：hero=突出首项，rows=逐行列表，horizontal=横�
 
 field_kind code+label：number=数字，time=时间，date=日期，short_text=短分类，text=文本。紧凑类别为前四项；缺失值不改变类别。引用：catalog与样式适用校验。
 
+## §6 weather-alert（天气预警，2027-01-02 设计）
+
+| 枚举名 | 取值 | 说明 | 引用方 |
+|--------|------|------|--------|
+| `warning_level` | blue / yellow / orange / red | 天气预警级别（code+label：blue=蓝、yellow=黄、orange=橙、red=红；英文 Blue/Yellow/Orange/Red），全序 red > orange > yellow > blue。映射：和风 `color.code` 优先（blue→blue，yellow/amber→yellow，orange→orange，red→red），其余颜色或缺失按 `severity` 回退（extreme→red，severe→orange，moderate→yellow，minor/unknown→blue） | prd-weather-alert.md R3.1/R3.6；api-weather-alert.md §3.3 |
+| `qweather_credential_source` | saved / env / none | 和风凭据来源：saved=管理端保存（data 卷独立文件，优先）；env=环境变量 QWEATHER_KEY/QWEATHER_API_HOST（初始/兜底）；none=未配置（无完整凭据） | prd-weather-alert.md R1.1/R1.3；api-weather-alert.md §2.2/§4.2 |
+
 ## 更新记录
 
 | 版本 | 日期 | 更新说明 |
 |------|------|---------|
+| v1.5 | 2027-01-02 | Gate 1 修复：`warning_level` 引用方更正为 api-weather-alert.md §3.3（实际定义节号） |
+| v1.4 | 2027-01-02 | 新增 §6 weather-alert：`warning_level`（blue/yellow/orange/red）与 `qweather_credential_source`（saved/env/none） |
 | v1.3 | 2026-11-24 | `quote_mode` 更正为四态 library/online/custom/personal（补录 quote-library 轮漏记的 library，新增 personal；offline 降为兼容别名） |
 | v1.2 | 2026-10-15 | 新增 §4 `ui_theme`（light / dark）。跟随系统是缺省，不入库、不入枚举值 |
 | v1.1 | 2026-10-10 | 新增 §3 `ui_lang`（zh / en），供设备画面与网页共用 |

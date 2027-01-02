@@ -37,6 +37,7 @@
 - 轮播总开关、每个已启用页面的停留秒数、触摸后暂停轮播的秒数
 - 城市：按名称搜索（Open-Meteo），自动填入经纬度与时区；也可手填
 - 页脚一言：在线一言、离线诗词，或自定义文案列表。中文在线来自一言；英文在线来自 [ZenQuotes](https://zenquotes.io/) 的当日一句（页脚只印作者名），失败或放不下时改用内置英文短句
+- 天气预警：在「设备 → 数据源」卡填写和风天气免费订阅的 API Host 与 KEY，保存即生效；画布编辑器可添加「天气预警」积木（级别徽标、类型、标题、时效），页眉备注行有预警时置顶显示最高级预警。凭据保存在服务器的 `data/qweather_credentials.json`（随 data 卷持久化，不进配置导出、备份或 git）
 - 各页预览、配置导入 / 导出、恢复默认、设备最近一次拉取是否已拿到新配置
 
 登录口令来自环境变量 `ADMIN_PASSWORD`。未设置时 `/admin` 只显示「管理端未启用」。`SECRET_KEY` 用于会话签名，建议固定一个随机值，否则每次重建容器都要重新登录。设置保存在 `data/settings.json`；Docker 需挂载 `./data:/app/data`，否则容器重建后设置丢失。这两项只写在服务器的 `.env` 里，不要放进镜像或 GitHub。详见 [DEPLOY.md](DEPLOY.md)。
@@ -61,6 +62,8 @@
 | `SCREEN_HEIGHT` | 1024 | 同上 |
 | `ADMIN_PASSWORD` | （自定） | 管理端登录口令；留空则管理端禁用 |
 | `SECRET_KEY` | `openssl rand -hex 32` | 会话签名 |
+| `QWEATHER_KEY` | （可选，自定） | 和风天气 API KEY，仅作初始/兜底值；管理端保存的凭据优先 |
+| `QWEATHER_API_HOST` | （可选） | 和风天气专属 API Host（`*.qweatherapi.com`）；与 KEY 须同时提供才生效 |
 
 4. 部署完成后得到地址，如 `https://kindle-calendar-xxxx.onrender.com/dashboard.png`，管理端为同主机的 `/admin`
 

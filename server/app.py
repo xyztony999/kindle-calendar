@@ -87,7 +87,7 @@ def load_config() -> dict:
     return config
 
 
-_REGION_RE = re.compile(r"^[a-z0-9-]+$")
+_REGION_RE = re.compile(r"^[a-z0-9_-]+$")
 _GLYPH_RE = re.compile(r"^(?:[0-9:]|am|pm)$")
 
 

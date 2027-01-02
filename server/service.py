@@ -23,6 +23,7 @@ from server import data as data_mod
 from server import health_history
 from server import ics
 from server import quotes
+from server import weather_warning
 from server.aqi import AirQuality, fetch_aqi
 from server.settings import (
     HeartbeatLog,
@@ -100,6 +101,7 @@ class DashboardService:
 
         self.heartbeat = HeartbeatLog(settings_path().with_name("device-status.json"))
         health_history.init(settings_path().with_name("health_history.json"))
+        weather_warning.init(settings_path().with_name("qweather_credentials.json"))
         deploy = {
             "location_name": config["location_name"],
             "latitude": config["latitude"],
@@ -140,6 +142,7 @@ class DashboardService:
             self._asset_images = {}
         if not location_was_changed:
             return False
+        weather_warning.reset_city()
         return self._sync_weather(timeout=8.0)
 
     def _sync_weather(self, timeout: float = 8.0) -> bool:
@@ -171,6 +174,8 @@ class DashboardService:
             self._refreshing = False
             self._weather_cond.notify_all()
         log.info("城市变更后天气已更新")
+        remaining = max(0.5, deadline - time.monotonic())
+        self._refresh_weather_warning(timeout=min(4.0, remaining))
         return True
 
     def note_heartbeat(self, ip: str, ua: str, interval: int = 900, mode: str = "v2",
@@ -186,7 +191,7 @@ class DashboardService:
             return self._regions_fingerprint
 
     def sources_health(self) -> dict:
-        """四数据源健康快照（内存态）：weather/aqi/quote/ics。"""
+        """五数据源健康快照（内存态）：weather/aqi/quote/ics/warning。"""
         from server import aqi as aqi_mod
         from server import quotes as quotes_mod
 
@@ -206,6 +211,7 @@ class DashboardService:
                 {"id": "aqi", **aqi_mod.health()},
                 {"id": "quote", **quotes_mod.health()},
                 {"id": "ics", **ics.health()},
+                {"id": "warning", **weather_warning.health()},
             ]
         }
 
@@ -266,12 +272,32 @@ class DashboardService:
             self._weather_at = now
             self._last_error = None
         log.info("天气已更新 (aqi=%s)", aqi.us_aqi if aqi else "无")
+        self._refresh_weather_warning()
         try:
             health_history.record(self.sources_health())
         except Exception:
             pass
         # ICS 独立线程刷新（TTL 6h 内部判定；失败保旧数据，不阻塞任何请求）
         threading.Thread(target=self._refresh_ics, daemon=True, name="ics-refresh").start()
+
+    def _refresh_weather_warning(self, timeout: float = 8.0) -> dict:
+        """天气预警拉取（独立 try，永不抛出）：zh 每拍刷新，en 仅在曾被请求后纳入节拍。"""
+        langs = ["zh"] + (["en"] if weather_warning.english_requested() else [])
+        try:
+            return weather_warning.refresh(
+                self.config["latitude"],
+                self.config["longitude"],
+                self.config["timezone"],
+                langs,
+                timeout=timeout,
+            )
+        except Exception as exc:
+            log.warning("天气预警刷新失败: %s", type(exc).__name__)
+            return {"ok": False, "error": "", "configured": True}
+
+    def refresh_weather_warning(self, timeout: float = 8.0) -> dict:
+        """公开入口：凭据保存后即时拉取预警（独立 try）。"""
+        return self._refresh_weather_warning(timeout=timeout)
 
     def _refresh_ics(self) -> None:
         try:
@@ -326,6 +352,20 @@ class DashboardService:
     def get_payload(self, lang: str = "zh") -> dict:
         lang = "en" if lang == "en" else "zh"
         self._ensure_weather()
+        if lang == "en":
+            # 英文桶懒启用：首次英文请求即时试拉一次（短超时），未成功前回退 zh 原文
+            first = weather_warning.note_language_requested("en")
+            if first:
+                try:
+                    weather_warning.refresh(
+                        self.config["latitude"],
+                        self.config["longitude"],
+                        self.config["timezone"],
+                        ["en"],
+                        timeout=3.0,
+                    )
+                except Exception as exc:
+                    log.warning("首次英文天气预警拉取失败: %s", type(exc).__name__)
         now = datetime.now(ZoneInfo(self.config["timezone"]))
         with self._weather_cond:
             weather = self._weather
@@ -338,7 +378,10 @@ class DashboardService:
         ics_events = ics.current_events()
         anniv_events, countdowns = ics.anniversary_data(settings.get("anniversaries") or [], now.date())
         events = ics.merge(ics_events, anniv_events, now.date())
-        payload = data_mod.build_payload(self.config, weather, now, aqi, settings, events, countdowns)
+        warnings = weather_warning.current(lang, now)
+        payload = data_mod.build_payload(
+            self.config, weather, now, aqi, settings, events, countdowns, warning=warnings
+        )
         if lang == "en":
             mode = "online"
             custom = None

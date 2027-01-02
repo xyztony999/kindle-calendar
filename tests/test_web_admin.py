@@ -419,7 +419,7 @@ class BackupRestoreTests(unittest.TestCase):
         res = self.client.get("/admin/api/sources/history", headers=self._headers())
         self.assertEqual(res.status_code, 200)
         body = res.get_json()["data"]["sources"]
-        self.assertEqual(set(body), {"weather", "aqi", "quote", "ics"})
+        self.assertEqual(set(body), {"weather", "aqi", "quote", "ics", "warning"})
 
 
 if __name__ == "__main__":

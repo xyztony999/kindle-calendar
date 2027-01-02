@@ -32,6 +32,7 @@ def build_payload(
     settings: dict | None = None,
     events: list[dict] | None = None,
     countdowns: list[dict] | None = None,
+    warning: list[dict] | None = None,
 ) -> dict:
     lat, lon = config["latitude"], config["longitude"]
 
@@ -135,6 +136,7 @@ def build_payload(
             "fetched_at": now.isoformat(timespec="seconds"),
         },
         "weather_alerts": _weather_alerts(weather, precip_prob),
+        "weather_warning": list(warning or []),
         "events": events or [],
         "countdowns": countdowns or [],
         "anniv_today": anniv_today,

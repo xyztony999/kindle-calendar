@@ -56,6 +56,9 @@ def record(sources: dict) -> None:
             value = item.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
                 entry[key] = value
+        # 可选启停标记（warning 未配置 / ics 无订阅等）：仅 bool 才存；旧文件无该字段按已配置处理
+        if isinstance(item.get("enabled"), bool):
+            entry["enabled"] = item["enabled"]
         snapshot[str(item["id"])] = entry
     with _lock:
         _points = [p for p in _points if p["at"] >= (now - timedelta(days=RETAIN_DAYS)).isoformat(timespec="seconds")]
@@ -76,7 +79,7 @@ def series() -> dict:
     """按源分组的时间序列（管理端点阵图数据）。"""
     with _lock:
         points = list(_points)
-    series: dict[str, list] = {key: [] for key in ("weather", "aqi", "quote", "ics")}
+    series: dict[str, list] = {key: [] for key in ("weather", "aqi", "quote", "ics", "warning")}
     for point in points:
         for source_id, state in (point.get("sources") or {}).items():
             if source_id in series:

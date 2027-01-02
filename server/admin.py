@@ -24,6 +24,7 @@ from server.locale import LANG_COOKIE, LANG_MAX_AGE, THEME_COOKIE, admin_ui, exp
 from server.settings import ACCEPTED_SCHEMAS, SETTINGS_MAX_BYTES, SettingsError, env_int, limits, settings_path
 from server.storage import AssetError
 from server import storage
+from server import weather_warning
 
 log = logging.getLogger(__name__)
 
@@ -392,6 +393,49 @@ def create_admin_blueprint(service) -> Blueprint:
         if blocked:
             return blocked
         return _api_ok(service.sources_history())
+
+    @bp.get("/admin/api/qweather-credentials")
+    def qweather_credentials_get():
+        blocked = require_session()
+        if blocked:
+            return blocked
+        return _api_ok(weather_warning.credentials_status())
+
+    @bp.post("/admin/api/qweather-credentials")
+    def qweather_credentials_save():
+        blocked = require_write()
+        if blocked:
+            return blocked
+        raw = request.get_data(cache=True) or b""
+        body = None
+        if len(raw) <= 2048:
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except Exception:
+                body = None
+        if not isinstance(body, dict):
+            return _api_error(
+                "QWEATHER_CREDENTIAL_INVALID",
+                weather_warning.MSG_BODY_INVALID,
+                400,
+                [{"field": "", "code": "QWEATHER_CREDENTIAL_INVALID", "message": weather_warning.MSG_BODY_INVALID}],
+            )
+        try:
+            status = weather_warning.save_credentials(body.get("key"), body.get("api_host"))
+        except weather_warning.CredentialError as exc:
+            status_code = 500 if exc.code == "QWEATHER_CREDENTIAL_IO_FAILED" else 400
+            return _api_error(exc.code, exc.message, status_code, exc.details)
+        # 保存即生效：即时拉取（独立 try，失败不回滚保存）
+        refreshed = False
+        try:
+            result = service.refresh_weather_warning(timeout=6.0)
+            refreshed = bool(result.get("ok"))
+        except Exception:
+            log.warning("凭据保存后即时拉取天气预警失败")
+        data = dict(status)
+        data["refreshed"] = refreshed
+        data["warning"] = weather_warning.health()
+        return _api_ok(data)
 
     @bp.get("/admin/api/backup")
     def backup_download():

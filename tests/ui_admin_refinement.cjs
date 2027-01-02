@@ -283,7 +283,8 @@ fs.mkdirSync(output, {recursive:true});
   const historyPayload = {ok:true,data:{sources:{
     aqi:[{at:at(6),ok:true,error:'',value:40},{at:at(5),ok:true,error:'',value:50},{at:at(4),ok:false,error:'x'},{at:at(3),ok:true,error:'',value:60},{at:at(2),ok:true,error:'',value:70}],
     weather:[{at:at(6),ok:true,error:'',value:20},{at:at(5),ok:false,error:'x'},{at:at(4),ok:true,error:'',value:24}],
-    quote:[{at:at(6),ok:true,error:''}],ics:[]},units:{temp:'c',aqi:'us'}}};
+    quote:[{at:at(6),ok:true,error:''}],ics:[],
+    warning:[{at:at(3),ok:false,error:'',enabled:false},{at:at(2),ok:true,error:''},{at:at(1),ok:false,error:'和风预警接口连接失败'}]},units:{temp:'c',aqi:'us'}}};
   await page.route('**/admin/api/sources/history', route => route.fulfill({json:historyPayload}));
   await page.reload();
   await page.locator('#view-settings').waitFor({state:'visible'});
@@ -294,7 +295,21 @@ fs.mkdirSync(output, {recursive:true});
   assert.deepEqual(segments, [2, 2]); // 无值拍断线：aqi [40,50]|[60,70]，weather [20]|[24]
   assert.match(await page.locator('.sources-lines .sl-row').first().innerText(), /美标|US/);
   assert.match(await page.locator('.sources-lines .sl-row').nth(1).innerText(), /℃/);
-  assert.equal(await page.locator('.sources-history .sh-row').count(), 4); // 点阵回归不变
+  assert.equal(await page.locator('.sources-history .sh-row').count(), 5); // weather-alert：新增天气预警行
+  // weather-alert：点阵第五行三拍颜色（未配置灰 / 成功绿 / 失败红）与 tooltip
+  const warnDots = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.sources-history .sh-row')].find((r) => /天气预警|Weather alerts/.test(r.textContent));
+    if (!row) return null;
+    const tail = [...row.querySelectorAll('rect')].slice(-3);
+    return {
+      fills: tail.map((r) => r.getAttribute('fill')),
+      titles: tail.map((r) => (r.querySelector('title') || {}).textContent || ''),
+    };
+  });
+  assert.ok(warnDots, 'warning row missing in history grid');
+  assert.deepEqual(warnDots.fills, ['var(--line)', '#2e9e5b', '#d64541']);
+  assert.match(warnDots.titles[0], /未配置|Not configured/);
+  assert.match(warnDots.titles[2], /和风预警接口连接失败/);
   assert.equal(await page.locator('.sources-lines svg').first().getAttribute('role'), 'img');
   historyPayload.data.units = {temp:'f',aqi:'cn'};
   historyPayload.data.sources.aqi = [{at:at(6),ok:true,error:''}];
@@ -308,6 +323,169 @@ fs.mkdirSync(output, {recursive:true});
   assert.match(await page.locator('.sources-lines').innerText(), /近七日无数值记录|No values in the last 7 days/);
   assert.equal(await page.locator('.sources-lines path').count(), 0);
   await page.unroute('**/admin/api/sources/history');
+
+  // weather-alert：数据源健康卡第五源 + 和风凭据表单（未配置/saved/env/保存/400/500/中英）
+  let credGet = {ok:true,data:{credential_source:'none',has_key:false,api_host:''}};
+  let warningSourceState = {id:'warning', ok:false, at:null, error:'', enabled:false};
+  let postHandler = async route => route.fulfill({json:{ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com'}}});
+  let lastPost = null;
+  let sourcesHits = 0;
+  await page.route('**/admin/api/qweather-credentials', async route => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({json:credGet});
+    lastPost = {method:req.method(), url:req.url(), headers:req.headers(), body:req.postDataJSON()};
+    return postHandler(route);
+  });
+  await page.route('**/admin/api/sources', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    sourcesHits += 1;
+    await route.fulfill({json:{ok:true,data:{sources:[
+      {id:'weather',ok:true,at:at(0),error:''},
+      {id:'aqi',ok:true,at:at(0),error:''},
+      {id:'quote',ok:true,at:at(0),error:'',library_count:7684},
+      {id:'ics',ok:true,at:at(0),error:'',enabled:false},
+      {id:'warning',...warningSourceState},
+    ]}}});
+  });
+  async function loadDeviceTab() {
+    await page.locator('#view-settings').waitFor({state:'visible'});
+    await tab('device');
+    await page.locator('#sources-body .source-row').nth(4).waitFor();
+  }
+  // 1) 未配置态：第五行「未配置」无时间无错误；引导可见；表单展开；KEY password 不回填
+  await page.reload();
+  await loadDeviceTab();
+  assert.equal(await page.locator('#sources-body .source-row').count(), 5);
+  const warnRow = page.locator('#sources-body .source-row').nth(4);
+  assert.match(await warnRow.innerText(), /天气预警/);
+  assert.match(await warnRow.locator('.badge').innerText(), /未配置/);
+  assert.doesNotMatch(await warnRow.innerText(), /从未刷新|Never refreshed/);
+  assert.equal(await warnRow.locator('.source-error').count(), 0);
+  assert.equal(await page.locator('#qweather-guide').isVisible(), true);
+  assert.equal(await page.locator('#qweather-env-hint').isVisible(), false);
+  assert.equal(await page.locator('#qweather-form').isVisible(), true);
+  assert.equal(await page.locator('#qweather-key').getAttribute('type'), 'password');
+  assert.equal(await page.locator('#qweather-key').getAttribute('autocomplete'), 'off');
+  assert.equal(await page.locator('#qweather-key').inputValue(), '');
+  assert.match(await page.locator('#qweather-key').getAttribute('placeholder'), /填写和风 KEY|QWeather API KEY/);
+  assert.equal(await page.locator('#qweather-host').inputValue(), '');
+  assert.match(await page.locator('#qweather-host').getAttribute('placeholder'), /abcxyz\.qweatherapi\.com/);
+  assert.equal(await page.locator('#qweather-edit').isVisible(), false);
+  assert.match(await page.locator('#qweather-source').innerText(), /未配置|Not configured/);
+  // 2) saved 态：来源已保存 · host；表单默认收起；点「修改凭据」展开；KEY 空 + 已保存 placeholder；host 回填
+  credGet = {ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com'}};
+  warningSourceState = {id:'warning', ok:true, at:at(1), error:'', enabled:true};
+  await page.reload();
+  await loadDeviceTab();
+  assert.match(await page.locator('#qweather-source').innerText(), /已保存|Saved/);
+  assert.match(await page.locator('#qweather-source').innerText(), /abcxyz\.qweatherapi\.com/);
+  assert.equal(await page.locator('#qweather-guide').isVisible(), false);
+  assert.equal(await page.locator('#qweather-form').isVisible(), false);
+  assert.equal(await page.locator('#qweather-edit').isVisible(), true);
+  assert.match(await page.locator('#qweather-edit').innerText(), /修改凭据|Change credentials/);
+  await page.locator('#qweather-edit').click();
+  assert.equal(await page.locator('#qweather-form').isVisible(), true);
+  assert.match(await page.locator('#qweather-edit').innerText(), /收起|Close/);
+  assert.equal(await page.locator('#qweather-key').inputValue(), '');
+  assert.match(await page.locator('#qweather-key').getAttribute('placeholder'), /已保存，留空不修改|Saved — leave blank to keep/);
+  assert.equal(await page.locator('#qweather-host').inputValue(), 'abcxyz.qweatherapi.com');
+  assert.match(await warnRow.locator('.badge').innerText(), /正常|OK/);
+  // 3) env 态：来源「来自环境变量」；env 提示可见；表单默认收起
+  credGet = {ok:true,data:{credential_source:'env',has_key:true,api_host:'abcxyz.qweatherapi.com'}};
+  await page.reload();
+  await loadDeviceTab();
+  assert.match(await page.locator('#qweather-source').innerText(), /来自环境变量|From environment variables/);
+  assert.equal(await page.locator('#qweather-env-hint').isVisible(), true);
+  assert.equal(await page.locator('#qweather-guide').isVisible(), false);
+  assert.equal(await page.locator('#qweather-form').isVisible(), false);
+  assert.match(await page.locator('#qweather-key').getAttribute('placeholder'), /填写和风 KEY|QWeather API KEY/);
+  // 4) 保存成功（refreshed=true）：保存中态、请求契约、toast、KEY 清空、表单收起、sources 刷新
+  credGet = {ok:true,data:{credential_source:'none',has_key:false,api_host:''}};
+  warningSourceState = {id:'warning', ok:false, at:null, error:'', enabled:false};
+  await page.reload();
+  await loadDeviceTab();
+  await page.locator('#qweather-form').waitFor({state:'visible'});
+  let releasePost; let postGate = new Promise(resolve => { releasePost = resolve; });
+  postHandler = async route => {
+    await postGate;
+    return route.fulfill({json:{ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com',refreshed:true,warning:{ok:true,at:at(0),error:'',enabled:true}}}});
+  };
+  credGet = {ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com'}};
+  warningSourceState = {id:'warning', ok:true, at:at(0), error:'', enabled:true};
+  await page.locator('#qweather-key').fill('typed-key-xyz');
+  await page.locator('#qweather-host').fill('abcxyz.qweatherapi.com');
+  const hitsBefore = sourcesHits;
+  const postDone = page.waitForResponse(r => r.url().endsWith('/admin/api/qweather-credentials') && r.request().method() === 'POST');
+  await page.locator('#qweather-save').click();
+  assert.equal(await page.locator('#qweather-save').isDisabled(), true);
+  assert.match(await page.locator('#qweather-save').innerText(), /保存中|Saving/);
+  releasePost(); postGate = null;
+  await postDone;
+  await page.locator('#toast').filter({hasText:/凭据已保存，天气预警已更新|Credentials saved\. Weather alerts updated\./}).waitFor();
+  assert.equal(lastPost.method, 'POST');
+  assert.match(lastPost.url, /\/admin\/api\/qweather-credentials$/);
+  assert.deepEqual(lastPost.body, {key:'typed-key-xyz', api_host:'abcxyz.qweatherapi.com'});
+  assert.equal(lastPost.headers['x-requested-with'], 'kindle-admin');
+  await page.locator('#qweather-source').filter({hasText:/已保存|Saved/}).waitFor();
+  assert.equal(await page.locator('#qweather-key').inputValue(), '');
+  assert.equal(await page.locator('#qweather-form').isVisible(), false);
+  assert.ok(sourcesHits > hitsBefore, 'sources must be refreshed after credential save');
+  // 5) 保存成功但拉取失败（refreshed=false）：toast 二态 + 预警行失败与错误摘要
+  await page.locator('#qweather-edit').click();
+  await page.locator('#qweather-host').fill('abcxyz.qweatherapi.com');
+  warningSourceState = {id:'warning', ok:false, at:at(0), error:'和风预警接口连接失败', enabled:true};
+  postHandler = async route => route.fulfill({json:{ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com',refreshed:false,warning:{ok:false,at:at(0),error:'和风预警接口连接失败',enabled:true}}}});
+  await page.locator('#qweather-save').click();
+  await page.locator('#toast').filter({hasText:/凭据已保存，天气预警暂未拉到|Credentials saved, but weather alerts could not be fetched yet\./}).waitFor();
+  await page.locator('#sources-body .source-row').nth(4).locator('.source-error').waitFor();
+  assert.match(await page.locator('#sources-body .source-row').nth(4).locator('.badge').innerText(), /失败|Failed/);
+  assert.match(await page.locator('#sources-body .source-row').nth(4).locator('.source-error').innerText(), /和风预警接口连接失败/);
+  assert.equal(await page.locator('#sources-body .source-row').nth(4).locator('.source-error').getAttribute('title'), '和风预警接口连接失败');
+  // 6) 400 字段错误：输入保留、.bad + 紧邻 .field-error、错误框可见、来源不变
+  credGet = {ok:true,data:{credential_source:'saved',has_key:true,api_host:'abcxyz.qweatherapi.com'}};
+  warningSourceState = {id:'warning', ok:true, at:at(1), error:'', enabled:true};
+  await page.reload();
+  await loadDeviceTab();
+  await page.locator('#qweather-edit').click();
+  await page.locator('#qweather-key').fill('kept-key');
+  await page.locator('#qweather-host').fill('bad-host');
+  postHandler = async route => route.fulfill({status:400,json:{ok:false,error:{code:'QWEATHER_CREDENTIAL_INVALID',message:'凭据校验失败',details:[{field:'api_host',code:'QWEATHER_CREDENTIAL_INVALID',message:'API Host 须为和风专属域名（*.qweatherapi.com）'}]}}});
+  await page.locator('#qweather-save').click();
+  await page.locator('#qweather-cred-error').waitFor({state:'visible'});
+  assert.equal(await page.locator('#qweather-host').evaluate(el => el.classList.contains('bad')), true);
+  assert.equal(await page.locator('#qweather-key').evaluate(el => el.classList.contains('bad')), false);
+  const hostFieldError = page.locator('#qweather-host + .field-error');
+  assert.equal(await hostFieldError.count(), 1);
+  assert.match(await hostFieldError.innerText(), /API Host 须为和风专属域名/);
+  assert.match(await page.locator('#qweather-cred-error').innerText(), /API Host 须为和风专属域名/);
+  assert.equal(await page.locator('#qweather-key').inputValue(), 'kept-key');
+  assert.equal(await page.locator('#qweather-host').inputValue(), 'bad-host');
+  assert.match(await page.locator('#qweather-source').innerText(), /已保存|Saved/);
+  assert.equal(await page.locator('#qweather-save').isEnabled(), true);
+  // 7) 500：错误框显示后端 message；按钮恢复
+  postHandler = async route => route.fulfill({status:500,json:{ok:false,error:{code:'QWEATHER_CREDENTIAL_IO_FAILED',message:'凭据写入失败，未改动'}}});
+  await page.locator('#qweather-key').fill('kept-key');
+  await page.locator('#qweather-host').fill('abcxyz.qweatherapi.com');
+  await page.locator('#qweather-save').click();
+  await page.locator('#qweather-cred-error').filter({hasText:/凭据写入失败，未改动/}).waitFor();
+  assert.equal(await page.locator('#qweather-save').isEnabled(), true);
+  assert.match(await page.locator('#qweather-save').innerText(), /保存凭据|Save credentials/);
+  // 9) 中英切换：英文词条 + 错误映射
+  credGet = {ok:true,data:{credential_source:'none',has_key:false,api_host:''}};
+  warningSourceState = {id:'warning', ok:false, at:at(0), error:'和风预警接口连接失败', enabled:true};
+  await page.goto(base + '/admin?lang=en');
+  await page.locator('#view-settings').waitFor({state:'visible'});
+  await page.locator('#side-nav .side-item[data-section=device]').click();
+  await page.locator('#sources-body .source-row').nth(4).waitFor();
+  assert.match(await page.locator('#sources-body .source-row').nth(4).innerText(), /Weather alerts/);
+  assert.match(await page.locator('#sources-body .source-row').nth(4).locator('.source-error').innerText(), /Could not reach the QWeather alert API/);
+  assert.match(await page.locator('#qweather-save').innerText(), /Save credentials/);
+  assert.match(await page.locator('#qweather-guide').innerText(), /QWeather is not configured/);
+  assert.match(await page.locator('#qweather-host').getAttribute('placeholder'), /e\.g\. abcxyz\.qweatherapi\.com/);
+  assert.match(await page.locator('#qweather-source').innerText(), /Not configured/);
+  // 后续断言按中文界面继续
+  await page.goto(base + '/admin?lang=zh');
+  await page.locator('#view-settings').waitFor({state:'visible'});
 
   // sysopt-layout-fix：系统/文字选项行式布局——单选钮不重叠、点档位文字激活该档、控件在标签盒内
   await tab('pages');
@@ -406,6 +584,25 @@ fs.mkdirSync(output, {recursive:true});
   assert.deepEqual(detailLayout.find((b) => b.widget === 'indices').options.items, ['wind', 'precip', 'sunrise', 'sunset', 'uv', 'aqi']);
   assert.equal(detailLayout.find((b) => b.widget === 'hourly').options.chart, 'line');
 
+  // weather-alert 10：画布编辑器调色板自动出现「天气预警」；外观仅显示边框；保存载荷含 widget=weather_warning
+  await tab('pages');
+  await edit(0);
+  const paletteAlert = page.locator('#palette-system button').filter({hasText:/天气预警|Weather alerts/});
+  assert.equal(await paletteAlert.count(), 1);
+  await paletteAlert.click();
+  const alertBlock = page.locator('#stage .block[data-block-id="weather_warning"]');
+  await alertBlock.waitFor();
+  await page.locator('#appearance-controls:not([hidden])').waitFor();
+  assert.equal(await page.locator('#block-styles input').count(), 1);
+  assert.equal(await page.locator('#sys-opt-border').count(), 1);
+  await page.locator('#close-editor').click();
+  payload = await save();
+  const alertLayoutBlock = payload.pages.find((p) => p.page_id === 'today').layout.find((b) => b.widget === 'weather_warning');
+  assert.ok(alertLayoutBlock, 'weather_warning block must be saved');
+  assert.equal(alertLayoutBlock.id, 'weather_warning');
+  assert.equal(alertLayoutBlock.w, 646);
+  assert.equal(alertLayoutBlock.h, 132);
+
   for (const lang of ['zh','en']) {
     await page.goto(base + '/admin?lang=' + lang);
     await page.locator('#view-settings').waitFor({state:'visible'});
@@ -461,7 +658,23 @@ fs.mkdirSync(output, {recursive:true});
   assert.ok(personalBox.x >= 0 && personalBox.x + personalBox.width <= 390, 'personal panel must fit 390px');
   await page.screenshot({path:path.join(output,'personal-mobile.png')});
   await page.locator('#quote-modes input[value="library"]').check();
+  // weather-alert 11：移动端凭据表单不溢出 390px
+  credGet = {ok:true,data:{credential_source:'none',has_key:false,api_host:''}};
+  warningSourceState = {id:'warning', ok:false, at:null, error:'', enabled:false};
+  await page.reload();
+  await page.locator('#view-settings').waitFor({state:'visible'});
+  await page.locator('#side-nav .side-item[data-section=device]').click();
+  await page.locator('#qweather-form').waitFor({state:'visible'});
+  const credBox = await page.locator('#qweather-cred').boundingBox();
+  assert.ok(credBox.x >= 0 && credBox.x + credBox.width <= 390, 'qweather form must fit 390px');
+  const hostBox = await page.locator('#qweather-host').boundingBox();
+  assert.ok(hostBox.x >= 0 && hostBox.x + hostBox.width <= 390, 'host input must fit 390px');
+  const credSaveBox = await page.locator('#qweather-save').boundingBox();
+  assert.ok(credSaveBox.x >= 0 && credSaveBox.x + credSaveBox.width <= 390, 'save button must fit 390px');
+  await page.screenshot({path:path.join(output,'qweather-mobile.png')});
+  await page.unroute('**/admin/api/qweather-credentials');
+  await page.unroute('**/admin/api/sources');
   assert.deepEqual(errors, []);
-  console.log('PASS: cancel/new page/prior draft/card create+place/arrow nudge/card deletion/oss gating/late upload/search race/IME/keyboard/zh-en/themes/mobile/sticky actions');
+  console.log('PASS: cancel/new page/prior draft/card create+place/arrow nudge/card deletion/oss gating/late upload/search race/IME/keyboard/zh-en/themes/mobile/sticky actions + weather-alert credentials/sources/widget');
   await browser.close();
 })().catch(error => { console.error(error); process.exit(1); });

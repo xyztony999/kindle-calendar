@@ -253,7 +253,7 @@ class LayoutApiTests(unittest.TestCase):
         sources = self.client.get("/admin/api/sources", headers=self._headers())
         self.assertEqual(sources.status_code, 200)
         ids = {item["id"] for item in sources.get_json()["data"]["sources"]}
-        self.assertEqual(ids, {"weather", "aqi", "quote", "ics"})
+        self.assertEqual(ids, {"weather", "aqi", "quote", "ics", "warning"})
         self.assertIn("R_MONTH_TITLE_TMPL=", env)
 
         catalog = self.client.get("/admin/api/widget-catalog", headers=self._headers())

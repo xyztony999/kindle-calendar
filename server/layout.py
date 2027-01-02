@@ -39,6 +39,7 @@ SYSTEM_WIDGETS = (
     "schedule",
     "countdown",
     "wallpaper",
+    "weather_warning",
 )
 CUSTOM_PAGE_RE = re.compile(r"^c[0-9a-f]{8}$")
 DEF_RE = re.compile(r"^w[0-9a-f]{8}$")
@@ -69,6 +70,7 @@ DESIGN: dict[str, tuple[int, int]] = {
     "schedule": (CONTENT_W, 244),
     "countdown": (CONTENT_W, 132),
     "wallpaper": (BASE_W, BASE_H - 44),
+    "weather_warning": (CONTENT_W, 132),
 }
 
 _DEFAULT_BANDS: dict[str, list[tuple[str, int, int]]] = {
@@ -235,6 +237,7 @@ SYSTEM_LABELS = {
     "schedule": ("日程", "Schedule"),
     "countdown": ("倒计时", "Countdown"),
     "wallpaper": ("每日一图", "Wallpaper"),
+    "weather_warning": ("天气预警", "Weather alerts"),
 }
 
 # 系统积木外观选项（有限可配）：key → (中文标签, 英文标签, 类型, 默认值, 选项枚举)

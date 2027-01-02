@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw
 from server.datefmt import header_date_text
 from server.locale import badge_en, is_en, page_label, weekday_en, zodiac_en
 from server.render import style
+from server.render.pages.warning import LEVEL_EN, LEVEL_ZH, LEVEL_ZH_LABEL
 from server.render.regions import PAGES, Rect
 from server.units import fmt_temp_delta
 
@@ -17,6 +18,44 @@ PAGE_LABELS = {"today": "今日", "week": "一周", "month": "月历", "detail":
 
 def _font(sx: float, base: int, font_path: str):
     return style.get_font(max(15, round(base * sx)), font_path)
+
+
+def header_warning_note(payload: dict, english: bool) -> str:
+    """最高级预警短备注（取列表首条合法项）；无生效预警返回空串。
+
+    级别词：标题/页眉用色名「蓝色/黄色/橙色/红色」（如「大风橙色预警」），
+    与 PRD R4.4 / api §4.5 / interaction §8.3 一致；积木徽标仍用单字（warning.py）。
+    """
+    for item in payload.get("weather_warning") or []:
+        if isinstance(item, dict) and item.get("level") in LEVEL_ZH:
+            level = item["level"]
+            if english:
+                return f"{LEVEL_EN[level]} warning"
+            wtype = str(item.get("type") or "").strip()
+            return f"{wtype}{LEVEL_ZH_LABEL[level]}预警" if wtype else f"气象{LEVEL_ZH_LABEL[level]}预警"
+    return ""
+
+
+def header_notes_line(weekday_line: str, notes: list[str], warning_note: str, draw, font, room: int | None) -> str:
+    """拼备注行：有预警时 [预警备注] + 原备注池首条（总 2 条）；超宽时只截断预警备注加「…」。
+
+    无预警时维持原 notes[:2] 逻辑，输出与旧版逐字节一致。
+    """
+    if not notes and not warning_note:
+        return weekday_line
+    if not warning_note:
+        return weekday_line + " · " + " · ".join(notes[:2])
+    rest = notes[:1]
+    if room is None:
+        return weekday_line + " · " + " · ".join([warning_note] + rest)
+    if style.tracked_width(draw, weekday_line + " · " + " · ".join([warning_note] + rest), font) <= room:
+        return weekday_line + " · " + " · ".join([warning_note] + rest)
+    truncated = warning_note
+    while len(truncated) > 1 and style.tracked_width(
+        draw, weekday_line + " · " + " · ".join([truncated + "…"] + rest), font
+    ) > room:
+        truncated = truncated[:-1]
+    return weekday_line + " · " + " · ".join([truncated + "…"] + rest)
 
 
 def render_header(payload: dict, rect: Rect, font_path: str, page: str, options: dict | None = None) -> Image.Image:
@@ -54,6 +93,7 @@ def render_header(payload: dict, rect: Rect, font_path: str, page: str, options:
         else:
             notes.append(f"{holiday['name']}{holiday['note']}")
     # 天气突变提醒（较昨日降温 / 降水概率），与节日共用备注行并受 show_notes 开关控制
+    warning_note = ""
     if show_notes:
         for alert in payload.get("weather_alerts") or []:
             if not isinstance(alert, dict):
@@ -63,8 +103,8 @@ def render_header(payload: dict, rect: Rect, font_path: str, page: str, options:
                 notes.append(f"较昨日降 {drop}" if not english else f"Down {drop}")
             elif alert.get("kind") == "rain" and alert.get("prob") is not None:
                 notes.append(f"降水 {alert['prob']:.0f}%" if not english else f"Rain {alert['prob']:.0f}%")
-    if show_notes and notes:
-        weekday_line += " · " + " · ".join(notes[:2])
+        # 天气预警置顶：取最高级（列表已排序，首条合法项）
+        warning_note = header_warning_note(payload, english)
 
     # 右：页指示（最上）+ 农历干支（其下）。顺序与已启用页一致，默认五页时与原先相同。
     order = payload.get("pages")
@@ -79,6 +119,11 @@ def render_header(payload: dict, rect: Rect, font_path: str, page: str, options:
     labels = {p: page_label(p, payload) for p in order}
     labels_w = sum(style.tracked_width(draw, labels[p], f_page, 2) + dot_gap for p in order) if show_tabs else 0
     x = rect.w - labels_w
+
+    if show_notes and (notes or warning_note):
+        # 预警占 1 条，原备注池只留首条（节日优先，其次班休，再次突变提醒）
+        room_notes = (x if show_tabs else rect.w) - 12
+        weekday_line = header_notes_line(weekday_line, notes, warning_note, draw, f_small, room_notes)
 
     # 日期过长（自定义模板/完整年月日）时在页签左侧可用宽度内逐级缩字，下限 20px；
     # 下限仍放不下则截断加省略号，保证不压到页签

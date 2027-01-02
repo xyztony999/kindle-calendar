@@ -1,5 +1,39 @@
 ---
 pipeline:
+  - module: weather-alert
+    title: "天气预警接入：和风天气官方预警（管理端凭据）+ 天气预警系统积木与页眉最高级预警备注"
+    stages:
+      design:
+        status: complete
+        note: "2027-01-02 D1+D2 完成（Gate 1 修复 1 轮）：BA/FL v2.2、AA v2.3、PRD v1.2；枚举池 v1.5；完备性 15/15；修白名单 weather_warning、env 前缀、展示去发布机构。"
+      api:
+        status: complete
+        note: "2027-01-02 D3 完成（Gate 1 修复）：api-weather-alert.md v1.1（toast 两态、时效 MM-DD HH:MM、placeholder）；PRD v1.2/AA v2.3；M1–M5 全过。"
+      interaction:
+        status: complete
+        note: "2027-01-02 D4 完成（Gate 1 修复 1 轮）：interaction-weather-alert.md v1.1（时效统一、placeholder、E2E stub 外层）；契约依据 API v1.1。"
+      code:
+        status: complete
+        note: "2027-01-02 已实现并自测：和风凭据/预警 ACL/载荷/积木/页眉/健康五源/管理端表单；277 单测全过，HTTP 161/161，两 E2E PASS；Gate 2 WARN（真实和风 API/真机待部署验收、env 提示 aria-describedby 细节）。用户拍板级别词：标题/页眉色名（如「大风橙色预警」）、徽标单字（蓝/黄/橙/红），已同步代码（weather_warning.py/common.py/warning.py）与 277 单测全过；未提交，待用户验收后自行 commit & push。"
+    gates:
+      gate1: { status: WARN, report: 05-reports/gate1-2027-01-02-weather-alert.md }
+      gate2: { status: WARN, report: 05-reports/gate2-2027-01-02-weather-alert.md }
+    artifacts:
+      architecture:
+        - 00-architecture/business-arch.md (v2.2)
+        - 00-architecture/application-arch.md (v2.3)
+        - 00-architecture/function-list.md (v2.2)
+      prd:
+        - 02-detailed/prd/prd-weather-alert.md (v1.3)
+      api:
+        - 02-detailed/api/api-weather-alert.md (v1.2)
+      interaction:
+        - 02-detailed/interaction/interaction-weather-alert.md (v1.2)
+      conventions:
+        - 01-solution/common-spec/enum-pool.md (v1.5, §6 weather-alert)
+      reports:
+        - 05-reports/gate1-2027-01-02-weather-alert.md
+        - 05-reports/gate2-2027-01-02-weather-alert.md
   - module: fix-day-rollover
     title: "fix：跨天页眉/月历不自动更新（want.full 被 envfail 消费 + 凌晨拉取失败退避 15 分钟）"
     stages:

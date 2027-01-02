@@ -38,6 +38,7 @@ Open `https://your-host/admin`. You can set:
 - Carousel on/off, dwell seconds per enabled page, and how long a touch pauses the carousel
 - City: search by name (Open-Meteo) to fill coordinates and timezone, or type them
 - Footer quote: an online line, built-in offline text, or your own list. Chinese online text comes from Hitokoto. English online text comes from [ZenQuotes](https://zenquotes.io/) (the picture shows only the author). If that line fails or does not fit, the footer uses a built-in public-domain sentence
+- Weather alerts: enter the API Host and KEY from a free QWeather plan in Device → Data sources; saving takes effect immediately. The layout editor includes a “Weather alerts” block (level badge, type, title, validity window) and the header notes pin the highest-level alert first. Credentials live in `data/qweather_credentials.json` on the server (persisted on the data volume, excluded from config export, backups, and git)
 - Page previews, import / export, restore defaults, and whether the device has fetched the latest settings
 
 The password is the `ADMIN_PASSWORD` environment variable. If it is unset, `/admin` only says the admin is disabled. `SECRET_KEY` signs the session; set a stable random value or every container recreate logs you out. Settings are stored in `data/settings.json`. Mount `./data:/app/data` or they disappear when the container is recreated. Keep both values in the server `.env` only — not in the image and not in GitHub. See [DEPLOY.md](DEPLOY.md).
@@ -62,6 +63,8 @@ After you save, the Kindle applies the change on its next fetch (at most about 1
 | `SCREEN_HEIGHT` | 1024 | Same |
 | `ADMIN_PASSWORD` | (you choose) | Admin login. Empty disables `/admin` |
 | `SECRET_KEY` | `openssl rand -hex 32` | Session signing |
+| `QWEATHER_KEY` | (optional) | QWeather API KEY, initial/fallback only; credentials saved in the admin take precedence |
+| `QWEATHER_API_HOST` | (optional) | Your dedicated QWeather API Host (`*.qweatherapi.com`); must be paired with the KEY |
 
 4. You get a host such as `https://kindle-calendar-xxxx.onrender.com/dashboard.png`. The admin is `/admin` on the same host.
 

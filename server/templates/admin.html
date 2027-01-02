@@ -302,6 +302,20 @@
   #personal-error { color: var(--bad); font-size: 12px; display: grid; gap: 4px; }
   #personal-error ul { margin: 4px 0 0; padding-left: 18px; }
   #personal-error summary { cursor: pointer; }
+  /* 和风天气凭据（数据源健康卡内独立保存，不进 settings 脏点/全局保存） */
+  #qweather-cred { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hair); display: grid; gap: 8px; }
+  .qweather-cred-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .qweather-cred-head h3 { margin: 0; font-size: 14px; }
+  #qweather-source { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+  #qweather-guide, #qweather-env-hint { margin: 0; font-size: 12.5px; line-height: 1.5; }
+  #qweather-form { display: grid; gap: 2px; }
+  #qweather-form .field { margin-bottom: 6px; font-size: 13px; }
+  #qweather-form input { width: 100%; box-sizing: border-box; max-width: 100%; }
+  #qweather-form .btn { justify-self: start; margin-top: 2px; }
+  #qweather-cred-error { color: var(--bad); font-size: 12px; margin: 0 0 6px; }
+  @media (max-width: 767px) {
+    #qweather-form .btn { justify-self: stretch; width: 100%; }
+  }
   #widget-form { border: 1px solid var(--hair); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 12px; }
   .snap-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; cursor: pointer; }
   .snap-guide { position: absolute; z-index: 3; pointer-events: none; background: #b3261e; }
@@ -951,6 +965,25 @@
         <section class="card" id="card-sources" data-section="device">
           <h2>{{ ui.sources_h2 }}</h2>
           <div id="sources-body" class="muted">—</div>
+          <div id="qweather-cred">
+            <div class="qweather-cred-head">
+              <h3>{{ ui.warning_cred_h3 }}</h3>
+              <span id="qweather-source" class="muted">—</span>
+              <button class="btn" id="qweather-edit" type="button" hidden>{{ ui.warning_cred_edit }}</button>
+            </div>
+            <p id="qweather-guide" class="muted" hidden>{{ ui.warning_cred_guide }}</p>
+            <p id="qweather-env-hint" class="muted" hidden>{{ ui.warning_cred_env_hint }}</p>
+            <div id="qweather-form" hidden>
+              <label class="field">{{ ui.warning_cred_key }}
+                <input id="qweather-key" type="password" maxlength="128" autocomplete="off" data-field="key">
+              </label>
+              <label class="field">{{ ui.warning_cred_host }}
+                <input id="qweather-host" type="text" maxlength="253" autocomplete="off" data-field="api_host" placeholder="{{ ui.warning_cred_host_ph }}">
+              </label>
+              <div id="qweather-cred-error" class="cred-error" aria-live="polite" hidden></div>
+              <button class="btn" id="qweather-save" type="button">{{ ui.warning_cred_save }}</button>
+            </div>
+          </div>
           <div id="sources-lines" class="sources-lines"></div>
           <div id="sources-history" class="sources-history"></div>
         </section>
@@ -1071,6 +1104,7 @@
   let editingWidgetId = null;
   let sessionAssetIds = [];
   let personalHealth = null;
+  let qweather = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -1726,6 +1760,22 @@
     markDirty();
   }
 
+  function warningErrorText(message) {
+    const raw = String(message || "");
+    if (T.lang !== "en") return raw;
+    const fixed = {
+      "和风凭据无效，请检查 KEY 与 API Host": T.warning_err_auth,
+      "和风接口请求过于频繁": T.warning_err_rate,
+      "和风预警接口连接失败": T.warning_err_net,
+      "和风预警数据解析失败": T.warning_err_parse,
+      "和风 API Host 无效": T.warning_err_host,
+    };
+    if (fixed[raw]) return fixed[raw];
+    const matched = /^和风预警接口返回 (\d+)$/.exec(raw);
+    if (matched) return T.warning_err_status.replace("{status}", matched[1]);
+    return raw;
+  }
+
   function renderSources(sources) {
     const body = $("sources-body");
     body.replaceChildren();
@@ -1737,7 +1787,12 @@
       const badgeEl = document.createElement("span");
       let badgeClass = "";
       let badgeText = T.source_fail;
-      if (item.refreshing) {
+      const warningOff = item.id === "warning" && item.enabled === false;
+      if (warningOff) {
+        // 天气预警未配置：显式先判，不依赖 quote 的 library_count 字段
+        badgeClass = "";
+        badgeText = T.source_off;
+      } else if (item.refreshing) {
         badgeClass = "warn";
         badgeText = T.library_refreshing;
       } else if (item.enabled === false) {
@@ -1756,16 +1811,20 @@
       badgeEl.textContent = badgeText;
       const when = document.createElement("span");
       when.className = "muted";
-      const parts = [];
-      if (item.id === "quote" && saved && saved.quote && saved.quote.mode === "personal") {
-        if (item.personal_count) parts.push(Number(item.personal_count).toLocaleString() + " " + T.library_count_unit);
-        if (item.personal_updated) parts.push(relTime(item.personal_updated));
+      if (!warningOff) {
+        const parts = [];
+        if (item.id === "quote" && saved && saved.quote && saved.quote.mode === "personal") {
+          if (item.personal_count) parts.push(Number(item.personal_count).toLocaleString() + " " + T.library_count_unit);
+          if (item.personal_updated) parts.push(relTime(item.personal_updated));
+        } else {
+          if (item.library_count) parts.push(Number(item.library_count).toLocaleString() + " " + T.library_count_unit);
+          if (item.library_updated) parts.push(relTime(item.library_updated));
+        }
+        when.textContent = parts.length ? parts.join(" · ") : (item.at ? relTime(item.at) : T.source_never);
+        row.append(name, badgeEl, when);
       } else {
-        if (item.library_count) parts.push(Number(item.library_count).toLocaleString() + " " + T.library_count_unit);
-        if (item.library_updated) parts.push(relTime(item.library_updated));
+        row.append(name, badgeEl);
       }
-      when.textContent = parts.length ? parts.join(" · ") : (item.at ? relTime(item.at) : T.source_never);
-      row.append(name, badgeEl, when);
       if (item.id === "quote") {
         personalHealth = item;
         if (!$("personal-box").hidden) renderPersonalInfo();
@@ -1792,8 +1851,9 @@
       if (item.enabled !== false && !item.ok && item.error) {
         const errEl = document.createElement("div");
         errEl.className = "muted source-error";
-        errEl.textContent = String(item.error).slice(0, 80);
-        errEl.title = item.error;
+        const full = item.id === "warning" ? warningErrorText(item.error) : String(item.error);
+        errEl.textContent = full.slice(0, 80);
+        errEl.title = full;
         row.appendChild(errEl);
       }
       body.appendChild(row);
@@ -1824,10 +1884,21 @@
         rect.setAttribute("width", "4");
         rect.setAttribute("height", "10");
         rect.setAttribute("rx", "1");
-        rect.setAttribute("fill", !point ? "var(--line)" : point.ok ? "#2e9e5b" : "#d64541");
+        let pointFill = "var(--line)";
+        let pointTitle = "";
+        if (point) {
+          if (point.enabled === false) {
+            pointFill = "var(--line)";
+            pointTitle = point.at + " · " + T.warning_history_off;
+          } else {
+            pointFill = point.ok ? "#2e9e5b" : "#d64541";
+            pointTitle = point.at + (point.error ? " · " + point.error : "");
+          }
+        }
+        rect.setAttribute("fill", pointFill);
         if (point) {
           const title = document.createElementNS(NS, "title");
-          title.textContent = point.at + (point.error ? " · " + point.error : "");
+          title.textContent = pointTitle;
           rect.appendChild(title);
         }
         svg.appendChild(rect);
@@ -1943,6 +2014,102 @@
       }
     }
   }
+
+  function clearQweatherErrors() {
+    const box = $("qweather-cred");
+    box.querySelectorAll("input.bad").forEach((el) => el.classList.remove("bad"));
+    box.querySelectorAll(".field-error").forEach((el) => el.remove());
+    $("qweather-key").removeAttribute("aria-describedby");
+    $("qweather-host").removeAttribute("aria-describedby");
+    const err = $("qweather-cred-error");
+    err.hidden = true;
+    err.textContent = "";
+  }
+
+  function applyCredentials(data) {
+    const source = data.credential_source === "saved" || data.credential_source === "env" ? data.credential_source : "none";
+    const label = source === "saved" ? T.warning_cred_source_saved : source === "env" ? T.warning_cred_source_env : T.warning_cred_source_none;
+    $("qweather-source").textContent = data.api_host && source !== "none" ? label + " · " + data.api_host : label;
+    $("qweather-guide").hidden = source !== "none";
+    $("qweather-env-hint").hidden = source !== "env";
+    $("qweather-edit").hidden = source === "none";
+    $("qweather-edit").textContent = T.warning_cred_edit;
+    $("qweather-form").hidden = source !== "none";
+    $("qweather-key").placeholder = source === "saved" && data.has_key ? T.warning_cred_key_saved_ph : T.warning_cred_key_ph;
+    $("qweather-host").value = data.api_host || "";
+    clearQweatherErrors();
+    if (source === "env") $("qweather-key").setAttribute("aria-describedby", "qweather-env-hint");
+  }
+
+  async function loadCredentials() {
+    try {
+      const data = await api("GET", "/admin/api/qweather-credentials");
+      qweather = data.data || {credential_source: "none", has_key: false, api_host: ""};
+      applyCredentials(qweather);
+    } catch (err) {
+      if (err.handled) return;
+      qweather = null;
+      $("qweather-source").textContent = T.status_unavailable;
+      $("qweather-guide").hidden = true;
+      $("qweather-env-hint").hidden = true;
+      $("qweather-edit").hidden = true;
+      $("qweather-form").hidden = true;
+    }
+  }
+
+  $("qweather-edit").addEventListener("click", () => {
+    const form = $("qweather-form");
+    const opening = form.hidden;
+    form.hidden = !opening;
+    $("qweather-edit").textContent = opening ? T.warning_cred_close : T.warning_cred_edit;
+    if (opening) {
+      clearQweatherErrors();
+      $("qweather-key").focus();
+    }
+  });
+
+  $("qweather-save").addEventListener("click", async () => {
+    const btn = $("qweather-save");
+    const keyInput = $("qweather-key");
+    const hostInput = $("qweather-host");
+    clearQweatherErrors();
+    btn.disabled = true;
+    btn.textContent = T.warning_cred_saving;
+    try {
+      const data = await api("POST", "/admin/api/qweather-credentials", {key: keyInput.value, api_host: hostInput.value});
+      const result = data.data || {};
+      toast(result.refreshed === true ? T.warning_cred_saved_refreshed : T.warning_cred_saved_failed);
+      keyInput.value = "";
+      await loadCredentials();
+      await refreshSources();
+    } catch (err) {
+      if (!err.handled) {
+        const error = (err.data && err.data.error) || {};
+        const details = Array.isArray(error.details) ? error.details : [];
+        let firstMessage = "";
+        details.forEach((item) => {
+          if (!item) return;
+          const target = item.field === "key" ? "qweather-key" : item.field === "api_host" ? "qweather-host" : null;
+          if (!target) return;
+          const input = $(target);
+          input.classList.add("bad");
+          const msg = document.createElement("div");
+          msg.className = "field-error";
+          msg.id = "qweather-" + item.field + "-error";
+          msg.textContent = item.message || item.code || "";
+          input.setAttribute("aria-describedby", msg.id);
+          input.insertAdjacentElement("afterend", msg);
+          if (!firstMessage) firstMessage = msg.textContent;
+        });
+        const box = $("qweather-cred-error");
+        box.textContent = firstMessage || error.message || T.save_failed;
+        box.hidden = false;
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = T.warning_cred_save;
+    }
+  });
 
   async function refreshDevice() {
     try {
@@ -2071,6 +2238,7 @@
     applySettings(data.data, keepDraft);
     await refreshDevice();
     refreshSources();
+    await loadCredentials();
     startPoll();
   }
 
@@ -4017,6 +4185,7 @@
     if (!document.hidden && !$("view-settings").hidden) {
       refreshDevice();
       refreshSources();
+      if (!qweather) loadCredentials();
     }
   });
 

@@ -380,7 +380,7 @@ def _normalize_block(block: dict) -> dict:
     widget = block["widget"]
     item = {
         "widget": widget,
-        "id": widget if widget in ("header", "clock", "weather", "sun", "scene", "quote", "list", "chart", "title", "grid", "hourly", "indices", "main", "schedule", "countdown", "wallpaper") else block["id"],
+        "id": widget if widget in ("header", "clock", "weather", "sun", "scene", "quote", "list", "chart", "title", "grid", "hourly", "indices", "main", "schedule", "countdown", "wallpaper", "weather_warning") else block["id"],
         "x": _as_int(block["x"]),
         "y": _as_int(block["y"]),
         "w": _as_int(block["w"]),
